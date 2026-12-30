@@ -1,0 +1,9 @@
+.git
+__pycache__
+*.pyc
+.venv
+venv
+node_modules
+Trace-*.json.gz
+# Raw Cadastre archive is not part of the image or served app
+**/catastro-ponteareas.zip

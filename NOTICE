@@ -1,0 +1,68 @@
+License scope and data credits
+==============================
+
+The engine source code in this repository is licensed under the MIT License (see LICENSE),
+original copyright Mr.doob. Bundled data, generated geodata, and third-party assets are not
+covered by the MIT License and remain under their own licenses below.
+
+Buildings — Dirección General del Catastro
+------------------------------------------
+© Dirección General del Catastro, Ministry of Finance, Spain (DGC), INSPIRE Buildings dataset
+(ES_SDGC_BU), municipality 36042 (Ponteareas).
+
+- Dataset page: https://www.catastro.hacienda.gob.es/webinspire/index.html
+- CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+- Cadastre INSPIRE access and use terms:
+  https://www.catastro.hacienda.gob.es/webinspire/documentos/Licencia.pdf
+
+The files js/building-geodata.js + js/building-geodata.bin.gz and
+js/building-parts-geodata.js + js/building-parts-geodata.bin.gz are derived from the Cadastre
+INSPIRE buildings data by tools/build-catastro.mjs. They are transformed to the local game world
+frame, quantized to a 0.5 m grid, encoded, and enriched with procedural styling in the game.
+
+Modification notice: transformed footprints, part massing, heights, construction decades,
+land use, condition of construction, official floor area, and dwelling/building-unit counts are
+rendered in a fictional 3D simulation, not as official Cadastre cartography. The raw ATOM
+archive is not committed to this repository; obtain it from the Cadastre ATOM service and keep
+it outside the served web root when regenerating.
+
+Not official, no endorsement: this project is not affiliated with, endorsed by, or published by
+the Dirección General del Catastro. The data is provided without warranty of accuracy or
+fitness; the Cadastre is not liable for derived products. These geodata files must not be
+labelled "cartografía catastral", "información catastral", or an equivalent confusing term.
+
+The committed building assets are built from Cadastre data only. If you regenerate them with
+the opt-in OSM height enrichment (tools/build-catastro.mjs --osm), the combined building data
+also includes OpenStreetMap-derived heights and must retain the OpenStreetMap ODbL notice below.
+
+OpenStreetMap — ODbL 1.0
+------------------------
+© OpenStreetMap contributors, available under the Open Database License (ODbL 1.0),
+https://www.openstreetmap.org/copyright.
+
+The saved snapshot data/osm-ponteareas.json and OSM-derived files (js/ponteareas-geodata.js,
+js/ponteareas-map.js, js/ponteareas-water.js, js/tree-geodata.js + .bin.gz, and any
+js/building-geodata.js regenerated with --osm) retain the OSM ODbL attribution.
+
+Roof imagery — IGN PNOA
+-----------------------
+© Instituto Geográfico Nacional (IGN), Plan Nacional de Ortofotografía Aérea (PNOA) máxima
+actualidad, CC BY 4.0, https://pnoa.ign.es/. js/roof-geodata.js samples the PNOA orthophoto via
+WMS (OI.OrthoimageCoverage) over the Cadastre building footprints.
+
+Woodland vegetation — MITECO MFE25
+----------------------------------
+© Ministerio para la Transición Ecológica y el Reto Demográfico (MITECO), Mapa Forestal de
+España 1:25.000 (MFE25), CC BY 4.0. Source response data/mfe-ponteareas.json and generated
+js/ponteareas-vegetation.js.
+
+Elevation — NASA/USGS SRTM
+--------------------------
+SRTM 1 arc-second tile N42W009 (NASA/USGS, public domain), sampled by
+tools/build-ponteareas-terrain.mjs into js/ponteareas-terrain-data.js.
+
+Other assets
+------------
+Google Fonts (Inter and Overpass) are loaded from fonts.googleapis.com under the SIL Open Font
+License 1.1; Three.js is loaded from jsDelivr under the MIT License. See the respective projects
+for their notices.

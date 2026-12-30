@@ -1,1 +1,4 @@
 .DS_Store
+# Raw third-party Cadastre archive: keep downloads outside the repository; obtain via tools/build-catastro.mjs
+# or download from the Cadastre ATOM service and pass it with --input.
+data/catastro-ponteareas.zip

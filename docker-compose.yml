@@ -1,0 +1,15 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: slop-ponteareas:dev
+    ports:
+      - "${PORT:-9090}:8080"
+    environment:
+      ROOT: /srv
+      PORT: "8080"
+    volumes:
+      # Bind-mount the checkout so edits on the host are picked up without rebuilding the image.
+      - .:/srv
+    command: ["python3", "tools/serve.py", "--root", "/srv", "--port", "8080"]
