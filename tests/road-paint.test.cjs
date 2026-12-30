@@ -172,6 +172,10 @@ const { buildRoadPaint, createRoadPaintChunkBuilder } = loadModule(roadPaintSrc,
   imports: {
     'three/webgpu': THREE,
     './road-network.js': { CROSSWALK: 3.8 },
+    './ponteareas-terrain.js': {
+      TERRAIN: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, cellX: 500, cellZ: 500 },
+      terrainHeightAt: () => 0
+    },
     './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat }
   }
 });
@@ -251,6 +255,26 @@ test('setupSceneCulling leaves far static opaque meshes, lights, sky and transpa
   assert.equal(mesh.layers.isEnabled(G_BUFFER_LAYER), true);
 });
 
+test('road paint sits clear above the asphalt ribbon deck (city-grid.js lays it at y = 0.02)', () => {
+  const makeEdge = (id0, id1, x0, z0, len) => ({
+    from: { id: id0, shape: false },
+    to: { id: id1, shape: false },
+    x0, z0, sx: x0, sz: z0,
+    dx: 0, dz: 1, rx: -1, rz: 0,
+    len, span: len, half: 7.0,
+    axis: 'ave',
+    lanes: [-3.5, 0, 3.5]
+  });
+  const scene = new Scene();
+  const network = { edges: [makeEdge(1, 2, 50, 50, 120)], isRoadClear: () => true };
+  const group = buildRoadPaint(scene, network);
+  assert.equal(group.children.length, 1);
+  const pos = group.children[0].geometry.attributes.position.array;
+  let minY = Infinity;
+  for (let i = 1; i < pos.length; i += 3) minY = Math.min(minY, pos[i]);
+  assert.ok(minY >= 0.02 + 0.01, `markings must clear the y = 0.02 road deck (got ${minY})`);
+});
+
 test('createRoadPaintChunkBuilder subdivides long strips across cells with continuous dash phase and ramp height', () => {
   const builder = createRoadPaintChunkBuilder('ShoreHighwayMarkings', { cellSize: 450 });
   // 700 m sloped highway stripe from y=0.012 to y=7.012 with period=12, duty=0.25, phase=3.5
@@ -283,6 +307,23 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
     assert.ok(Math.abs(quads[i].z0 - quads[i - 1].z1) < 1e-4, 'seamless Z join');
     assert.ok(Math.abs(quads[i].y0 - quads[i - 1].y1) < 1e-4, 'seamless Y ramp');
     assert.ok(Math.abs(quads[i].u0 - quads[i - 1].u1) < 1e-4, 'continuous dash phase');
+  }
+});
+
+test('terrain-conformed road paint keeps its marking colour instead of the grid column index', () => {
+  const builder = createRoadPaintChunkBuilder('HillsMarkings', { cellSize: 450 });
+  const color = { r: 0.9, g: 0.8, b: 0.7 };
+  builder.strip3D(0, 0.032, 0, 0, 0.032, 120, 0.13, color, 1, 1, 0, 1, () => 0.032);
+  const group = builder.build();
+  assert.ok(group.children.length > 0);
+  for (const chunk of group.children) {
+    const colors = chunk.geometry.attributes.color.array;
+    assert.ok(colors.length > 0);
+    for (let i = 0; i < colors.length; i += 3) {
+      assert.ok(Math.abs(colors[i] - color.r) < 1e-6, `red channel stays ${color.r}`);
+      assert.ok(Math.abs(colors[i + 1] - color.g) < 1e-6, `green channel stays ${color.g}`);
+      assert.ok(Math.abs(colors[i + 2] - color.b) < 1e-6, `blue channel stays ${color.b}`);
+    }
   }
 });
 
@@ -397,4 +438,76 @@ test('road paint stays plain white when dry and far, and fades out before its ch
   // Smoothly fades to 0 by the 1,650 m chunk cull distance
   env.camPos = [0, 40, 1660];
   assert.equal(m1.opacityNode.eval()[0], 0, 'fades cleanly to zero before chunk cull distance');
+});
+
+test('buildRoadPaint leaves roundabout carriageways unpainted and does not reach back through a roundabout node', () => {
+  const ring = {
+    from: { id: 1, roundabout: true }, to: { id: 2, roundabout: true }, roundabout: true,
+    x0: 0, z0: 0, sx: 0, sz: 0, dx: 1, dz: 0, rx: 0, rz: 1, len: 20, span: 20,
+    half: 6, axis: 'st', lanes: [-1.8, 1.8]
+  };
+  const scene = new Scene();
+  buildRoadPaint(scene, { edges: [ring], isRoadClear: () => true });
+  assert.equal(scene.children.length, 1);
+  assert.equal(scene.children[0].children.length, 0, 'no markings on the circulating carriageway');
+
+  const approach = {
+    from: { id: 2, shape: true, roundabout: true }, to: { id: 3, shape: false, roundabout: false },
+    roundabout: false, x0: 0, z0: 0, sx: 20, sz: 50, dx: 1, dz: 0, rx: 0, rz: 1, len: 80, span: 100,
+    half: 6, axis: 'st', lanes: [-1.8, 1.8]
+  };
+  const approachScene = new Scene();
+  buildRoadPaint(approachScene, { edges: [approach], isRoadClear: () => true });
+  const group = approachScene.children[0];
+  assert.ok(group.children.length > 0, 'approach markings are still painted');
+  let minX = Infinity;
+  for (const chunk of group.children) {
+    const pos = chunk.geometry.attributes.position.array;
+    for (let i = 0; i < pos.length; i += 3) minX = Math.min(minX, pos[i]);
+  }
+  assert.ok(minX >= 20, `approach markings stop outside the roundabout (got min x ${minX})`);
+});
+
+test('approach paint edges are trimmed clear of roundabout carriageways', async () => {
+  const info = console.info;
+  console.info = () => {};
+  let network, roundabouts;
+  try {
+    ({ buildRoadNetwork } = await import('../js/road-network.js'));
+    const { ROADS } = await import('../js/city-config.js');
+    roundabouts = ROADS.filter((r) => r.roundabout && r.pts && r.pts.length >= 2);
+    network = buildRoadNetwork([], [], []);
+  } finally {
+    console.info = info;
+  }
+  const distanceToRing = (x, z) => {
+    let clearance = Infinity;
+    for (const road of roundabouts) {
+      for (let i = 0; i + 1 < road.pts.length; i++) {
+        const a = road.pts[i], b = road.pts[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const l2 = dx * dx + dz * dz || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+        clearance = Math.min(clearance, Math.hypot(a.x + dx * t - x, a.z + dz * t - z) - road.w * 0.5);
+      }
+    }
+    return clearance;
+  };
+  const at = (e, s, o) => [e.sx + e.dx * s + e.rx * o, e.sz + e.dz * s + e.rz * o];
+  let approaches = 0;
+  for (const e of network.paintEdges) {
+    if (e.roundabout || e.half < 4.0 || !(e.from.roundabout || e.to.roundabout)) continue;
+    approaches++;
+    for (const s of [0, e.len]) {
+      const [x, z] = at(e, s, 0);
+      assert.ok(distanceToRing(x, z) >= -0.05, `edge ${e.from.id}->${e.to.id} stays outside the roundabout`);
+    }
+    if (e.to.roundabout && !e.to.shape) {
+      for (const o of [-e.half, 0, e.half]) {
+        const [x, z] = at(e, e.len - 0.35, o);
+        assert.ok(distanceToRing(x, z) >= -0.05, `stop bar on ${e.from.id}->${e.to.id} stays outside the roundabout`);
+      }
+    }
+  }
+  assert.ok(approaches > 0, 'Ponteareas has marked roundabout approaches to check');
 });

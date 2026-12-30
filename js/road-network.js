@@ -3,9 +3,12 @@ import {
   ALL_STREETS,
   ISLAND_BOUNDS,
   getIslandBoundsAtZ,
-  BLOCKS
+  BLOCKS,
+  ROADS,
+  ROAD_GRAPH,
+  isInCity as configIsInCity,
+  isOnRoad as configIsOnRoad
 } from './city-config.js';
-import { GEO } from './nyc-geodata.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 
 // Drivable road graph derived from the ground layout that city-grid.js actually builds: avenue corridors
@@ -17,11 +20,224 @@ import { polygonBoxOverlaps } from './building-collision.js';
 // (rx, rz) = (-dz, dx). Lanes are lateral offsets to the right of the centreline, sorted left to right.
 
 const CELL = 32;
-const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed island, ~129th St to the Battery
+const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed mapped area
 const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
 const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
+const LANE_EDGE = 1.0; // half width kept clear of the curb so cars stay on narrow roads
+const fitLane = (offset, half) => Math.min(offset, Math.max(0, half - LANE_EDGE));
 const CROSSWALK = 2.5; // depth between an intersection box and its stop lines
 const SHORE_MARGIN = 6;
+const ROUNDABOUT_CLEAR = 12; // how far a node may sit off a roundabout way and still belong to it
+
+function fitCircleCenter(points) {
+  let n = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, sxr = 0, szr = 0, sr = 0;
+  for (const p of points) {
+    const r = p.x * p.x + p.z * p.z;
+    n++; sx += p.x; sz += p.z;
+    sxx += p.x * p.x; szz += p.z * p.z; sxz += p.x * p.z;
+    sxr += p.x * r; szr += p.z * r; sr += r;
+  }
+  const m = [[sxx, sxz, sx, sxr], [sxz, szz, sz, szr], [sx, sz, n, sr]];
+  for (let col = 0; col < 3; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < 3; row++) if (Math.abs(m[row][col]) > Math.abs(m[pivot][col])) pivot = row;
+    if (Math.abs(m[pivot][col]) < 1e-9) return null;
+    [m[col], m[pivot]] = [m[pivot], m[col]];
+    for (let row = 0; row < 3; row++) {
+      if (row === col) continue;
+      const f = m[row][col] / m[col][col];
+      for (let k = col; k < 4; k++) m[row][k] -= f * m[col][k];
+    }
+  }
+  return { x: m[0][3] / m[0][0] * 0.5, z: m[1][3] / m[1][1] * 0.5 };
+}
+
+// Roundabout ways from city-config, grouped into rings: centre, radius and carriageway half-width of each ring
+function roundaboutGeometry(roads) {
+  const ways = [];
+  for (const road of roads || []) {
+    if (!road || !road.roundabout || !road.pts || road.pts.length < 2) continue;
+    const pts = [];
+    if (typeof road.pts[0] === 'number') {
+      for (let i = 0; i + 1 < road.pts.length; i += 2) pts.push({ x: road.pts[i], z: road.pts[i + 1] });
+    } else {
+      for (const p of road.pts) if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) pts.push({ x: p.x, z: p.z });
+    }
+    if (pts.length >= 2) ways.push({ pts, half: (road.w || 8) * 0.5 });
+  }
+  if (!ways.length) return [];
+  const parent = ways.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < ways.length; i++) {
+    for (let j = i + 1; j < ways.length; j++) {
+      if (ways[i].pts.some((p) => ways[j].pts.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.5))) {
+        const a = find(i), b = find(j);
+        if (a !== b) parent[b] = a;
+      }
+    }
+  }
+  const grouped = new Map();
+  ways.forEach((way, i) => {
+    const root = find(i);
+    if (!grouped.has(root)) grouped.set(root, []);
+    grouped.get(root).push(way);
+  });
+  const out = [];
+  for (const members of grouped.values()) {
+    const pts = members.flatMap((way) => way.pts);
+    let cx = 0, cz = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of pts) {
+      cx += p.x;
+      cz += p.z;
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    cx /= pts.length;
+    cz /= pts.length;
+    const fit = fitCircleCenter(pts) || { x: cx, z: cz };
+    let radius = 0;
+    for (const p of pts) radius += Math.hypot(p.x - fit.x, p.z - fit.z);
+    radius /= pts.length;
+    const half = Math.max(...members.map((way) => way.half));
+    out.push({
+      members, cx: fit.x, cz: fit.z, radius, half,
+      outerRadius: radius + half + 0.5, minX, maxX, minZ, maxZ
+    });
+  }
+  return out;
+}
+
+function onRoundabout(ways, x, z) {
+  for (const way of ways) {
+    if (x < way.minX - ROUNDABOUT_CLEAR || x > way.maxX + ROUNDABOUT_CLEAR ||
+      z < way.minZ - ROUNDABOUT_CLEAR || z > way.maxZ + ROUNDABOUT_CLEAR) continue;
+    // A ring that collapsed to one junction node when its short links merged sits near its centre
+    if (Math.hypot(x - way.cx, z - way.cz) <= way.radius + way.half + 2) return true;
+    for (const member of way.members) {
+      const pts = member.pts;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const l2 = dx * dx + dz * dz || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+        if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) <= ROUNDABOUT_CLEAR) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function crossSectionHitsRoundabout(edge, s, roundabouts) {
+  const cx = edge.sx + edge.dx * s;
+  const cz = edge.sz + edge.dz * s;
+  const ax = cx - edge.rx * edge.half, az = cz - edge.rz * edge.half;
+  const bx = cx + edge.rx * edge.half, bz = cz + edge.rz * edge.half;
+  const ux = bx - ax, uz = bz - az;
+  const l2 = ux * ux + uz * uz || 1e-9;
+  for (const rb of roundabouts) {
+    const t = Math.max(0, Math.min(1, ((rb.cx - ax) * ux + (rb.cz - az) * uz) / l2));
+    if (Math.hypot(ax + ux * t - rb.cx, az + uz * t - rb.cz) < rb.outerRadius) return true;
+  }
+  return false;
+}
+
+// Trim an approach edge's paint interval so its stop line and markings stay clear of the roundabout carriageway
+function clipPaintEdgeToRoundabouts(edge, roundabouts) {
+  const cuts = [];
+  for (const rb of roundabouts) {
+    const fx = edge.sx - rb.cx, fz = edge.sz - rb.cz;
+    const b = fx * edge.dx + fz * edge.dz;
+    const c = fx * fx + fz * fz - rb.outerRadius * rb.outerRadius;
+    const disc = b * b - c;
+    if (disc <= 0) continue;
+    const sq = Math.sqrt(disc);
+    const lo = -b - sq, hi = -b + sq;
+    if (hi <= 0 || lo >= edge.len) continue;
+    cuts.push([Math.max(0, lo), Math.min(edge.len, hi)]);
+  }
+  if (!cuts.length) return true;
+  let t0 = 0, t1 = edge.len;
+  for (const [lo, hi] of cuts) {
+    if (lo <= 1e-6) t0 = Math.max(t0, hi);
+    if (hi >= edge.len - 1e-6) t1 = Math.min(t1, lo);
+  }
+  if (t1 - t0 < 0.5) return false;
+  if (t0 > 0) {
+    edge.sx += edge.dx * t0;
+    edge.sz += edge.dz * t0;
+  }
+  edge.len = t1 - t0;
+  if (edge.from.roundabout) {
+    while (edge.len > 1 && crossSectionHitsRoundabout(edge, 0.9, roundabouts)) {
+      edge.sx += edge.dx * 0.25;
+      edge.sz += edge.dz * 0.25;
+      edge.len -= 0.25;
+    }
+    if (edge.len <= 1) return false;
+  }
+  if (edge.to.roundabout) {
+    while (edge.len > 1 && crossSectionHitsRoundabout(edge, edge.len - 0.35, roundabouts)) edge.len -= 0.25;
+    if (edge.len <= 1) return false;
+  }
+  return true;
+}
+
+// The surveyed road surface under (x, z): nearest point on the real OSM centreline, its tangent and half width. Road
+// paint uses this to keep crosswalks on the carriageway where the straight graph edge pulls away from a curved street.
+function createRoadFrameLookup(graph) {
+  if (!graph || !graph.nodes || !graph.links) return () => null;
+  const CELL_SIZE = 32;
+  const grid = new Map();
+  const add = (seg) => {
+    const pad = 25;
+    const ix0 = Math.floor((Math.min(seg.ax, seg.bx) - pad) / CELL_SIZE);
+    const ix1 = Math.floor((Math.max(seg.ax, seg.bx) + pad) / CELL_SIZE);
+    const iz0 = Math.floor((Math.min(seg.az, seg.bz) - pad) / CELL_SIZE);
+    const iz1 = Math.floor((Math.max(seg.az, seg.bz) + pad) / CELL_SIZE);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const key = ix + ',' + iz;
+        let list = grid.get(key);
+        if (!list) grid.set(key, (list = []));
+        list.push(seg);
+      }
+    }
+  };
+  const pos = (i) => [graph.nodes[i * 2], graph.nodes[i * 2 + 1]];
+  for (const [a, b, , w, , , inner] of graph.links) {
+    const pts = [pos(a)];
+    for (let i = 0; i < inner.length; i += 2) pts.push([inner[i], inner[i + 1]]);
+    pts.push(pos(b));
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+      if (ax === bx && az === bz) continue;
+      add({ ax, az, bx, bz, half: (w > 0 ? w : 9.1) * 0.5 });
+    }
+  }
+  return (x, z) => {
+    let best = null;
+    let bestD = Infinity;
+    for (let ix = Math.floor(x / CELL_SIZE) - 1; ix <= Math.floor(x / CELL_SIZE) + 1; ix++) {
+      for (let iz = Math.floor(z / CELL_SIZE) - 1; iz <= Math.floor(z / CELL_SIZE) + 1; iz++) {
+        for (const seg of grid.get(ix + ',' + iz) || []) {
+          const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+          const l2 = dx * dx + dz * dz || 1e-9;
+          const t = Math.max(0, Math.min(1, ((x - seg.ax) * dx + (z - seg.az) * dz) / l2));
+          const px = seg.ax + t * dx, pz = seg.az + t * dz;
+          const d = Math.hypot(px - x, pz - z);
+          if (d < bestD) {
+            const len = Math.sqrt(l2);
+            bestD = d;
+            best = { x: px, z: pz, tx: dx / len, tz: dz / len, half: seg.half };
+          }
+        }
+      }
+    }
+    return best;
+  };
+}
 
 function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   // 1. Spatial hash of ground footprints: curbs bound the roads, everything else also blocks pedestrians
@@ -108,8 +324,7 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   // 2. Avenue corridors: the most common curb-to-curb gap around each avenue's nominal x along its own stretches
   //    (CSCL: an avenue only exists between its ends, e.g. Irving Pl 14th-20th St, so it never claims a neighbour's
   //    roadway), and the stretches of z (at least 30 m long) where at least one of its lanes is clear. Each stretch
-  //    keeps its real direction: two-way stretches (Central Park West, West End Ave, York Ave...) carry half of the
-  //    lanes each way
+  //    keeps its real direction: two-way stretches carry half of the lanes each way
   const laneOffsets = (half) => (half >= 10.0 ? [-7.2, -3.6, 0, 3.6, 7.2]
     : half >= 8.5 ? [-5.4, -1.8, 1.8, 5.4]
       : half >= 6.8 ? [-3.6, 0, 3.6]
@@ -248,13 +463,13 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     for (const n of [p.from, p.to]) n.hz = Math.max(n.hz, Math.abs(p.z - n.z) + Math.min(p.half, 13));
   }
 
-  // 4b. Non-grid streets: Lower Manhattan, Broadway and the curved avenues farther north, from
-  //     the street centreline graph (GEO.roadGraph, tools/geo-roadgraph.mjs), minus the links the grid corridors above
+  // 4b. Non-grid streets: curved and outlying roads from
+  //     the street centreline graph (GEO.roadGraph, tools/build-ponteareas-geodata.mjs), minus the links the grid corridors above
   //     already carry. Its junctions join the grid where they meet it (at a grid intersection, on an avenue corridor or a
   //     cross street); a street's bends get shape nodes, so every edge stays straight.
   const genRuns = centrelineStreets();
   function centrelineStreets() {
-    const RG = GEO.roadGraph;
+    const RG = ROAD_GRAPH;
     const runs = [];
     if (!RG) return runs;
     const pos = [];
@@ -387,16 +602,16 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     }
     // Lanes by the street's real curb-to-curb width and direction of travel: one-way streets as wide as the grid's
     // (two lanes from ~9 m), two-way ones a lane each way (two each way from 17 m). Wide or named avenues are major.
-    const MAJOR = /\bAVE\b|AVENUE|BROADWAY|BOWERY|BLVD|PARK ROW/;
+    const MAJOR = /\bAVE\b|AVENUE|BLVD|RÚA|RUA/;
     function lanesOf(l) {
-      const w = l.w > 3 ? l.w : MAJOR.test(l.name) ? 18 : 9.1;
+      const w = l.w > 0 ? l.w : MAJOR.test(l.name) ? 18 : 9.1;
       const half = w / 2;
       const axis = w >= 14.5 || l.lanes >= 3 || MAJOR.test(l.name) ? 'ave' : 'st';
       if (l.dir !== 0) {
-        const lanes = laneOffsets(half) || [0];
+        const lanes = (laneOffsets(half) || [0]).map((o) => fitLane(o, half));
         return { half, axis, fwd: l.dir > 0 ? lanes : [], back: l.dir < 0 ? lanes : [] };
       }
-      const each = half >= 8.5 ? [1.8, 5.4] : [1.8];
+      const each = (half >= 8.5 ? [1.8, 5.4] : [1.8]).map((o) => fitLane(o, half));
       return { half, axis, fwd: each, back: each };
     }
     const DEG = Math.PI / 180;
@@ -507,14 +722,14 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     const [a, b] = travel(r);
     const o = oneWays.has(b) && oneWays.get(b).get(a);
     if (!o || o.divided) continue;
+    r.half = o.half = r.half + o.half;
     for (const q of [r, o]) {
       const lanes = q.fwd.length ? q.fwd : q.back;
-      const right = lanes.map((x) => x - lanes[0] + 1.8); // as on a two-way street, from 1.8 m right of the centreline
+      const right = lanes.map((x) => fitLane(x - lanes[0] + 1.8, q.half)); // as on a two-way street, from 1.8 m right of the centreline
       if (q.fwd.length) q.fwd = right;
       else q.back = right;
       q.divided = true;
     }
-    r.half = o.half = r.half + o.half;
     if (r.half >= 7.25) r.axis = o.axis = 'ave'; // as wide as a major road (see lanesOf)
   }
   for (const r of genRuns) {
@@ -583,8 +798,8 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
       }
     }
     for (const [e, other] of partner) {
-      e.lanes = e.cand.map((o) => o - e.cand[0] + 1.8).filter((o) => laneOpen(e.x0, e.z0, e.dx, e.dz, e.span, o));
       e.half += other;
+      e.lanes = e.cand.map((o) => fitLane(o - e.cand[0] + 1.8, e.half)).filter((o) => laneOpen(e.x0, e.z0, e.dx, e.dz, e.span, o));
       if (e.half >= 7.25) e.axis = 'ave'; // as wide as a major road (see lanesOf)
       e.divided = true;
     }
@@ -730,6 +945,20 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
     }
     return Math.max(ext > 0 ? Math.min(ext, 20) + CROSSWALK : 2, fork);
   }
+  // Whether a node is a real junction (a street crosses or meets it), rather than a bend or a dead end
+  const crossingJunction = (n) => {
+    if (!n.arms || n.arms.length < 3) return false;
+    for (const a of n.arms) {
+      if (a.lead !== a) continue;
+      for (const b of n.arms) {
+        if (b === a || b.lead !== b) continue;
+        if (goesOn(a, b)) continue;
+        if (n.arms.some((p) => p.lead === a && n.arms.some((q) => q.lead === b && goesOn(p, q)))) continue;
+        return true;
+      }
+    }
+    return false;
+  };
   // nodes where grid and centreline roads meet: grid edges stop no closer than the centreline arms need either
   for (const e of edges) if (e.general) e.from.mixed = e.to.mixed = true;
 
@@ -761,12 +990,29 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   const genCreated = edges.filter((e) => e.general).length;
   edges = edges.filter((e) => e.len > (e.general ? 4 : 6));
 
+  // Junctions on a roundabout carry no crosswalks, and neither do the edges circulating between them
+  const roundabouts = roundaboutGeometry(ROADS);
+  for (const n of nodes) n.roundabout = roundabouts.length > 0 && onRoundabout(roundabouts, n.x, n.z);
+  for (const e of edges) e.roundabout = !!(e.from.roundabout && e.to.roundabout);
+
   // Paint describes the physical streets, including dead ends and roads AI traffic cannot circulate through.
   // Snapshot their geometry before routing moves stop lines, drops edges and renumbers the surviving junctions.
-  const paintNodes = new Map(nodes.map((n, id) => [n, { id, x: n.x, z: n.z, shape: n.shape }]));
-  const paintEdges = edges.map(({ from, to, axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes }) => ({
-    from: paintNodes.get(from), to: paintNodes.get(to), axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes
-  }));
+  const inCity = typeof configIsInCity === 'function' ? configIsInCity : () => true;
+  const paintNodes = new Map(nodes.map((n, id) => [n, {
+    id, x: n.x, z: n.z, shape: n.shape, roundabout: !!n.roundabout,
+    junction: crossingJunction(n), inCity: inCity(n.x, n.z)
+  }]));
+  const paintEdges = [];
+  for (const { from, to, axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes, roundabout } of edges) {
+    const edge = {
+      from: paintNodes.get(from), to: paintNodes.get(to), axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes,
+      roundabout: !!roundabout
+    };
+    // Lane markings on the circulating carriageway are omitted; approaches stop at the outside of the ring
+    if (!edge.roundabout && (edge.from.roundabout || edge.to.roundabout) &&
+      !clipPaintEdgeToRoundabouts(edge, roundabouts)) continue;
+    paintEdges.push(edge);
+  }
 
   // 6. Movements at each intersection (no U-turns) and the lane each lane leads to, along obstacle-free curves:
   //    straight on, lane i keeps to lane i + k ahead, k chosen to use as many lanes there as possible with the least
@@ -1057,7 +1303,10 @@ function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
   }
 
   const isRoadClear = (x, z, clear = 0.15) => !blockedOnStreet(x, z, clear);
-  return { nodes, edges, paintEdges, connector, curvePoint, walkable, onSidewalk, isRoadClear };
+  const isOnRoad = (x, z, margin = 0) => typeof configIsOnRoad === 'function' ? configIsOnRoad(x, z, margin) : true;
+  const isInCity = typeof configIsInCity === 'function' ? configIsInCity : () => true;
+  const roadFrameAt = createRoadFrameLookup(ROAD_GRAPH);
+  return { nodes, edges, paintEdges, connector, curvePoint, walkable, onSidewalk, isRoadClear, isOnRoad, onRoad: isOnRoad, isInCity, roadFrameAt };
 }
 
 // The largest strongly connected set of `list` (a Set), going on from item e to the items next(e)

@@ -1,31 +1,64 @@
 import * as THREE from 'three/webgpu';
 import { CROSSWALK } from './road-network.js';
+import { TERRAIN, terrainHeightAt, surfaceHeightAt, bridgeSurfaceHeightAt } from './ponteareas-terrain.js';
 import { createRoadPaintMaterial } from './tsl-materials.js';
 
 // Road markings generated from the drivable road network (js/road-network.js), so the paint matches where traffic
-// actually drives and stops: dashed lane lines, double yellow centre lines on two-way roads, stop bars at the stop
-// lines, continental crosswalks across every intersection approach and green bike lanes along wide one-way avenues.
+// actually drives and stops: white dashed lane lines, white double centre lines on two-way roads, stop bars at the
+// stop lines, continental crosswalks across every intersection approach and bike lanes along wide one-way avenues.
 
 const WHITE = new THREE.Color(0xe6e2d6);
-const YELLOW = new THREE.Color(0xe8ad22);
-const GREEN = new THREE.Color(0x2a8a4e);
-const HEIGHT = 0.012; // above the asphalt
+const MIN_MARKING_HALF_WIDTH = 4.0; // narrow roads (under 8 m curb to curb) carry no markings
+// Paint sits just above the asphalt ribbon (city-grid.js lays roads at ASPHALT_Y); below it the markings z-fight
+// with the road deck & ground and blink in and out
+const ASPHALT_Y = 0.02;
+const HEIGHT = ASPHALT_Y + 0.012;
 const PAINT_CELL_SIZE = 1200;
 const PAINT_CULL_DISTANCE = 1650;
 const PAINT_MAX_SEGMENT = 200;
 const WIDEN_SPHERE_PAD = 16; // createRoadPaintMaterial widens thin distant strips up to 16x in screen space
+const groundHeightAt = typeof surfaceHeightAt === 'function' ? surfaceHeightAt : terrainHeightAt;
+const onBridgeAt = typeof bridgeSurfaceHeightAt === 'function'
+  ? (x, z) => bridgeSurfaceHeightAt(x, z) != null
+  : () => false;
 
-// Spatial chunk builder shared by Manhattan street markings and perimeter highway markings (js/city-grid.js), so
-// off-screen and distant (> 1.65 km) road paint is culled instead of transforming all 12.5 km of vertices every frame.
+// Spatial chunk builder shared by street markings and perimeter highway markings (js/city-grid.js), so
+// off-screen and distant (> 1.65 km) road paint is culled instead of transforming all the vertices every frame.
+function clipPolygonToTriangle(poly, tri) {
+  let out = poly;
+  for (let e = 0; e < 3 && out.length; e++) {
+    const [px, pz] = tri[e];
+    const [qx, qz] = tri[(e + 1) % 3];
+    const ex = qx - px, ez = qz - pz;
+    const next = [];
+    for (let i = 0; i < out.length; i++) {
+      const a = out[i];
+      const b = out[(i + 1) % out.length];
+      const da = ez * (a[0] - px) - ex * (a[1] - pz);
+      const db = ez * (b[0] - px) - ex * (b[1] - pz);
+      if (da >= -1e-9) next.push(a);
+      if ((da > 1e-9 && db < -1e-9) || (da < -1e-9 && db > 1e-9)) {
+        const t = da / (da - db);
+        next.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
 function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDistance = PAINT_CULL_DISTANCE } = {}) {
   const cells = new Map();
 
-  function pushQuad(ax, ay, az, bx, by, bz, sx, sz, col, period, duty, u0, u1) {
-    const mx = (ax + bx) * 0.5;
-    const mz = (az + bz) * 0.5;
-    const key = (Math.floor(mx / cellSize) << 16) ^ (Math.floor(mz / cellSize) & 0xffff);
+  function cellAt(x, z) {
+    const key = (Math.floor(x / cellSize) << 16) ^ (Math.floor(z / cellSize) & 0xffff);
     let cell = cells.get(key);
     if (!cell) cells.set(key, (cell = { position: [], side: [], paint: [], colors: [], index: [] }));
+    return cell;
+  }
+
+  function pushQuad(ax, ay, az, bx, by, bz, sx, sz, col, period, duty, u0, u1) {
+    const cell = cellAt((ax + bx) * 0.5, (az + bz) * 0.5);
     const i = cell.position.length / 3;
     for (const [x, y, z, s, u] of [[ax, ay, az, -1, u0], [ax, ay, az, 1, u0], [bx, by, bz, 1, u1], [bx, by, bz, -1, u1]]) {
       cell.position.push(x + sx * s, y, z + sz * s);
@@ -36,30 +69,107 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
     cell.index.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
 
-  function strip3D(ax, ay, az, bx, by, bz, w, col, period = 1, duty = 1, phase = 0, flow = 1) {
+  function pushTerrainQuad(p0, p1, latX, latZ, col, period, duty, u0, u1, heightAt) {
+    const { minX, minZ, cellX, cellZ } = TERRAIN;
+    const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+    const segLen2 = dx * dx + dz * dz || 1e-9;
+    const latLen2 = latX * latX + latZ * latZ || 1e-9;
+    const quad = [
+      [p0[0] - latX, p0[1] - latZ],
+      [p0[0] + latX, p0[1] + latZ],
+      [p1[0] + latX, p1[1] + latZ],
+      [p1[0] - latX, p1[1] - latZ]
+    ];
+    const minQX = Math.min(quad[0][0], quad[1][0], quad[2][0], quad[3][0]);
+    const maxQX = Math.max(quad[0][0], quad[1][0], quad[2][0], quad[3][0]);
+    const minQZ = Math.min(quad[0][1], quad[1][1], quad[2][1], quad[3][1]);
+    const maxQZ = Math.max(quad[0][1], quad[1][1], quad[2][1], quad[3][1]);
+    const col0 = Math.floor((minQX - minX) / cellX);
+    const col1 = Math.floor((maxQX - minX) / cellX);
+    const row0 = Math.floor((minQZ - minZ) / cellZ);
+    const row1 = Math.floor((maxQZ - minZ) / cellZ);
+    for (let row = row0; row <= row1; row++) {
+      const z0 = minZ + row * cellZ, z1 = z0 + cellZ;
+      for (let gridCol = col0; gridCol <= col1; gridCol++) {
+        const x0 = minX + gridCol * cellX, x1 = x0 + cellX;
+        for (const tri of [
+          [[x0, z0], [x0, z1], [x1, z0]],
+          [[x1, z0], [x0, z1], [x1, z1]]
+        ]) {
+          const poly = clipPolygonToTriangle(quad, tri);
+          const cleaned = [];
+          for (const p of poly) {
+            const prev = cleaned[cleaned.length - 1];
+            if (!prev || Math.abs(prev[0] - p[0]) > 1e-6 || Math.abs(prev[1] - p[1]) > 1e-6) cleaned.push(p);
+          }
+          if (cleaned.length > 1) {
+            const first = cleaned[0], last = cleaned[cleaned.length - 1];
+            if (Math.abs(first[0] - last[0]) <= 1e-6 && Math.abs(first[1] - last[1]) <= 1e-6) cleaned.pop();
+          }
+          if (cleaned.length < 3) continue;
+          let cross = 0;
+          for (let i = 0; i < cleaned.length; i++) {
+            const a = cleaned[i], b = cleaned[(i + 1) % cleaned.length];
+            cross += a[0] * b[1] - b[0] * a[1];
+          }
+          if (cross >= -1e-12) continue;
+          let mx = 0, mz = 0;
+          for (const [x, z] of cleaned) { mx += x; mz += z; }
+          const cell = cellAt(mx / cleaned.length, mz / cleaned.length);
+          const base = cell.position.length / 3;
+          for (const [x, z] of cleaned) {
+            const t = ((x - p0[0]) * dx + (z - p0[1]) * dz) / segLen2;
+            const r = ((x - p0[0]) * latX + (z - p0[1]) * latZ) / latLen2;
+            cell.position.push(x, heightAt(x, z), z);
+            cell.side.push(latX * r, latZ * r);
+            cell.paint.push(u0 + (u1 - u0) * t, period, duty);
+            cell.colors.push(col.r, col.g, col.b);
+          }
+          for (let i = 1; i + 1 < cleaned.length; i++) {
+            cell.index.push(base, base + i, base + i + 1);
+          }
+        }
+      }
+    }
+  }
+
+  function strip3D(ax, ay, az, bx, by, bz, w, col, period = 1, duty = 1, phase = 0, flow = 1, heightAt = null) {
     const len = Math.hypot(bx - ax, bz - az);
     if (len < 0.05) return;
     const sx = ((az - bz) / len) * w * 0.5;
     const sz = ((bx - ax) / len) * w * 0.5;
-    const parts = Math.max(1, Math.ceil(len / PAINT_MAX_SEGMENT));
+    const conform = typeof heightAt === 'function' && TERRAIN && TERRAIN.cellX > 0;
+    let parts = Math.max(1, Math.ceil(len / PAINT_MAX_SEGMENT));
+    // On a cambered bridge deck, keep the marking strip short enough to follow the curve above the deck.
+    if (conform && (onBridgeAt(ax, az) || onBridgeAt(bx, bz) || onBridgeAt((ax + bx) * 0.5, (az + bz) * 0.5))) {
+      parts = Math.max(parts, Math.ceil(len / 2));
+    }
     for (let k = 0; k < parts; k++) {
       const t0 = k / parts;
       const t1 = (k + 1) / parts;
-      pushQuad(
-        ax + (bx - ax) * t0,
-        ay + (by - ay) * t0,
-        az + (bz - az) * t0,
-        ax + (bx - ax) * t1,
-        ay + (by - ay) * t1,
-        az + (bz - az) * t1,
-        sx,
-        sz,
-        col,
-        period,
-        duty,
-        phase + len * t0 * flow,
-        phase + len * t1 * flow
-      );
+      const p0 = [ax + (bx - ax) * t0, az + (bz - az) * t0];
+      const p1 = [ax + (bx - ax) * t1, az + (bz - az) * t1];
+      const u0 = phase + len * t0 * flow;
+      const u1 = phase + len * t1 * flow;
+      if (conform) {
+        pushTerrainQuad(p0, p1, sx, sz, col, period, duty, u0, u1, heightAt);
+      } else {
+        pushQuad(
+          p0[0],
+          ay + (by - ay) * t0,
+          p0[1],
+          p1[0],
+          ay + (by - ay) * t1,
+          p1[1],
+          sx,
+          sz,
+          col,
+          period,
+          duty,
+          u0,
+          u1
+        );
+      }
     }
   }
 
@@ -111,19 +221,48 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
   const lines = [];
   const bends = new Map();
 
-  // Flat strip w wide from a to b, with a dash pattern (period, duty cycle) running along it
+  // Strip w wide from a to b, following the terrain, with a dash pattern (period, duty cycle) running along it
   function strip(ax, az, bx, bz, w, col, period = 1, duty = 1, phase = 0, flow = 1) {
-    builder.strip3D(ax, HEIGHT, az, bx, HEIGHT, bz, w, col, period, duty, phase, flow);
+    builder.strip3D(ax, groundHeightAt(ax, az) + HEIGHT, az, bx, groundHeightAt(bx, bz) + HEIGHT, bz,
+      w, col, period, duty, phase, flow, (x, z) => groundHeightAt(x, z) + HEIGHT);
   }
 
   // Edges run between stop lines; s is measured from the start one and o to the right of the centre line
   const at = (e, s, o) => [e.sx + e.dx * s + e.rx * o, e.sz + e.dz * s + e.rz * o];
   const along = (e, o, w, col, period = 1, duty = 1) => {
     const start = (e.sx - e.x0) * e.dx + (e.sz - e.z0) * e.dz;
-    const ends = [at(e, e.from.shape ? -start : 0.9, o), at(e, e.to.shape ? e.span - start : e.len - 0.9, o)];
+    const ends = [
+      at(e, e.from.shape && !e.from.roundabout ? -start : 0.9, o),
+      at(e, e.to.shape && !e.to.roundabout ? e.span - start : e.len - 0.9, o)
+    ];
     lines.push({ e, o, w, col, period, duty, ends, joins: [] });
   };
   const across = (e, s, o0, o1, w, col, period, duty) => strip(...at(e, s, o0), ...at(e, s, o1), w, col, period, duty);
+  const roadFrameAt = typeof network.roadFrameAt === 'function' ? network.roadFrameAt : null;
+  const cityAt = typeof network.isInCity === 'function' ? network.isInCity : null;
+  // Crosswalks follow the surveyed street under them, not the straight graph edge, so they stay on the carriageway
+  const crosswalk = (e, s) => {
+    const w = CROSSWALK - 0.3;
+    if (!roadFrameAt) {
+      across(e, s, -e.half, e.half, w, WHITE, 1.2, 0.5);
+      return;
+    }
+    const frame = roadFrameAt(e.sx + e.dx * s, e.sz + e.dz * s);
+    if (!frame) {
+      across(e, s, -e.half, e.half, w, WHITE, 1.2, 0.5);
+      return;
+    }
+    const half = Math.max(0.5, Math.min(e.half, frame.half) - 0.25);
+    const nx = -frame.tz, nz = frame.tx;
+    const ax = frame.x - nx * half, az = frame.z - nz * half;
+    const bx = frame.x + nx * half, bz = frame.z + nz * half;
+    if (cityAt) {
+      const hd = w * 0.5;
+      if (!cityAt(ax + frame.tx * hd, az + frame.tz * hd) || !cityAt(ax - frame.tx * hd, az - frame.tz * hd) ||
+        !cityAt(bx + frame.tx * hd, bz + frame.tz * hd) || !cityAt(bx - frame.tx * hd, bz - frame.tz * hd)) return;
+    }
+    strip(ax, az, bx, bz, w, WHITE, 1.2, 0.5);
+  };
   const clearCentre = (e, o) => {
     if (!network.isRoadClear) return false;
     const steps = Math.max(1, Math.ceil((e.len - 1.8) / 2.5));
@@ -143,13 +282,14 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
   }
 
   for (const [e, back] of roads.values()) {
+    if (e.half < MIN_MARKING_HALF_WIDTH || e.roundabout) continue;
     const firstLine = lines.length;
     // Lanes of both directions, measured to the right of e, left to right
     const lanes = e.lanes.map((o) => ({ o, dir: 1 }));
     if (back) for (const o of back.lanes) lanes.push({ o: -o, dir: -1 });
     lanes.sort((p, q) => p.o - q.o);
 
-    // Dashed white between lanes going the same way, double yellow between opposing ones
+    // Dashed white between lanes going the same way, double white between opposing ones
     // (nothing across a median or a lane closed off by an obstacle)
     for (let k = 0; k + 1 < lanes.length; k++) {
       const p = lanes[k];
@@ -159,19 +299,19 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
       if (p.dir === q.dir) {
         along(e, mid, 0.13, WHITE, 12, 0.25);
       } else {
-        along(e, mid - 0.12, 0.11, YELLOW);
-        along(e, mid + 0.12, 0.11, YELLOW);
+        along(e, mid - 0.12, 0.11, WHITE);
+        along(e, mid + 0.12, 0.11, WHITE);
       }
     }
 
-    // Wide one-way avenues: edge line, then a buffer and a green bike lane along the curb on the side left free
+    // Wide one-way avenues: edge line, then a buffer and a bike lane along the curb on the side left free
     if (!back && e.axis === 'ave' && lanes.length >= 4) {
       for (const [edge, sign] of [[lanes[lanes.length - 1].o + 1.8, 1], [lanes[0].o - 1.8, -1]]) {
         const curb = sign * e.half;
         if ((curb - edge) * sign < 3.5) continue;
         along(e, edge + sign * 0.2, 0.13, WHITE);
         along(e, curb - sign * 2.4, 0.13, WHITE);
-        along(e, curb - sign * 1.3, 2.0, GREEN);
+        along(e, curb - sign * 1.3, 2.0, WHITE);
       }
     }
 
@@ -183,12 +323,15 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
       across(f, f.len - 0.35, left + 0.1, f.half - 0.1, 0.45, WHITE);
     }
 
-    // Continental crosswalks curb to curb, between the stop lines and the intersections at both ends
-    if (!e.from.shape) across(e, -CROSSWALK / 2, -e.half, e.half, CROSSWALK - 0.3, WHITE, 1.2, 0.5);
-    if (!e.to.shape) across(e, e.len + CROSSWALK / 2, -e.half, e.half, CROSSWALK - 0.3, WHITE, 1.2, 0.5);
+    // Continental crosswalks curb to curb, between the stop lines and the intersections at both ends (only at
+    // city junctions, never on a bend, dead end, roundabout junction or circulating carriageway)
+    const wantsCrosswalk = (node) => node && !node.shape && !node.roundabout && !e.roundabout &&
+      node.junction !== false && node.inCity !== false;
+    if (wantsCrosswalk(e.from)) crosswalk(e, -CROSSWALK / 2);
+    if (wantsCrosswalk(e.to)) crosswalk(e, e.len + CROSSWALK / 2);
 
     for (const [end, node] of [[0, e.from], [1, e.to]]) {
-      if (!node.shape) continue;
+      if (!node.shape || node.roundabout) continue;
       if (!bends.has(node.id)) bends.set(node.id, []);
       bends.get(node.id).push({ e, end, lines: lines.slice(firstLine) });
     }

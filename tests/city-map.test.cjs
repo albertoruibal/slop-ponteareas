@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
-const source = readFileSync(join(__dirname, '../js/nyc-map.js'), 'utf8');
+const source = readFileSync(join(__dirname, '../js/city-map.js'), 'utf8');
 
 test('surveyed building courtyards remain holes in the map footprint layer', () => {
   class Path2D {
@@ -15,7 +15,11 @@ test('surveyed building courtyards remain holes in the map footprint layer', () 
   }
   const { footprintLayers } = loadModule(source + '\nexport { footprintLayers };', {
     globals: { Path2D },
-    imports: { './nyc-geodata.js': { GEO: {} }, './city-config.js': { ROADS: [] } }
+    imports: {
+      './city-config.js': { ROADS: [] },
+      './ponteareas-water.js': { WATER_POLYGONS: [], WATER_LINES: [] },
+      './ponteareas-map.js': { PARK_POLYGONS: [], BUILT_POLYGONS: [], FARM_POLYGONS: [] }
+    }
   });
   const ring = (x0, z0, x1, z1) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
   const layers = footprintLayers([{ footprints: [{ h: 120, pts: ring(0, 0, 20, 20), holes: [ring(5, 5, 15, 15)] }] }]);
@@ -27,14 +31,64 @@ test('surveyed building courtyards remain holes in the map footprint layer', () 
   assert.deepEqual(areas, [400, -100], 'opposite winding cuts the courtyard out under the nonzero fill rule');
 });
 
+test('building footprints stay visible on the map and radar at every zoom', () => {
+  class Path2D {
+    moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} ellipse() {}
+  }
+  const fills = [], strokes = [];
+  let fillStyle = '', strokeStyle = '';
+  const ctx = new Proxy({}, {
+    get: (target, key) => {
+      if (key === 'fill') return () => fills.push(fillStyle);
+      if (key === 'stroke') return () => strokes.push(strokeStyle);
+      if (key === 'fillStyle') return fillStyle;
+      if (key === 'strokeStyle') return strokeStyle;
+      return () => {};
+    },
+    set: (target, key, value) => {
+      if (key === 'fillStyle') fillStyle = value;
+      if (key === 'strokeStyle') strokeStyle = value;
+      return true;
+    }
+  });
+  const config = {
+    ROADS: [], BRIDGES: [], BLOCKS: [], LANDMARKS: [],
+    LANDMARK_SITES: { Church: { ring: [{ x: 0, z: 0 }, { x: 20, z: 0 }, { x: 20, z: 20 }, { x: 0, z: 20 }] } },
+    WORLD_OUTLINE: [],
+    ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000 },
+    getIslandBoundsAtZ: () => ({ westX: -1000, eastX: 1000 }),
+    getLocationLabel: () => '', isTypingInField: () => false
+  };
+  const { CityMapSystem } = loadModule(source, {
+    globals: { Path2D },
+    imports: {
+      './city-config.js': config,
+      './ponteareas-water.js': { WATER_POLYGONS: [], WATER_LINES: [] },
+      './ponteareas-map.js': { PARK_POLYGONS: [], BUILT_POLYGONS: [], FARM_POLYGONS: [] }
+    }
+  });
+  const map = Object.create(CityMapSystem.prototype);
+  map.allBlocks = [{ footprints: [{ h: 10, pts: [{ x: 0, z: 0 }, { x: 20, z: 0 }, { x: 20, z: 20 }, { x: 0, z: 20 }], holes: [] }] }];
+  const view = { s: 0.05, minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, world() {}, sees: () => false };
+  map.drawWorld(ctx, view, false);
+  const buildingFill = fills.indexOf('#323d4b');
+  assert.ok(buildingFill >= 0, 'building fill is drawn even when the map is zoomed out');
+  assert.ok(strokes.includes('#323d4b'), 'small footprints get a minimum screen-space outline so houses stay visible');
+  assert.ok(!fills.slice(buildingFill + 1).includes('#1c2128'), 'landmark lots do not paint over surveyed footprints');
+});
+
 for (const [width, height, dpr] of [[500, 300, 1], [320, 180, 1.5], [1920, 1080, 2]]) {
   test(`map clicks match rendered world positions at ${width}x${height}, DPR ${dpr}`, () => {
     const window = { innerWidth: width, innerHeight: height, devicePixelRatio: dpr };
-    const { NYCMapSystem } = loadModule(source, {
+    const { CityMapSystem } = loadModule(source, {
       globals: { window, performance: { now: () => 0 } },
-      imports: { './nyc-geodata.js': { GEO: {} }, './city-config.js': { ROADS: [] } }
+      imports: {
+        './city-config.js': { ROADS: [] },
+        './ponteareas-water.js': { WATER_POLYGONS: [], WATER_LINES: [] },
+        './ponteareas-map.js': { PARK_POLYGONS: [], BUILT_POLYGONS: [], FARM_POLYGONS: [] }
+      }
     });
-    const map = Object.create(NYCMapSystem.prototype);
+    const map = Object.create(CityMapSystem.prototype);
     // Capture the production render viewport; drawing primitives are irrelevant to coordinate conversion.
     const context = new Proxy({}, { get: () => () => {} });
     let view;
@@ -98,10 +152,11 @@ function mapHarness() {
   const controls = eventTarget();
   const wrapper = { classList: classList() };
   const zoomIn = eventTarget(), zoomOut = eventTarget();
+  const hoverInfo = { textContent: '' };
   const elements = {
     'fullmap-canvas': canvas, 'fullmap-canvas-wrap': wrapper,
     'fullmap-modal': { classList: classList() },
-    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut
+    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'fullmap-hover-info': hoverInfo
   };
   const document = {
     ...eventTarget(), hidden: false,
@@ -116,18 +171,24 @@ function mapHarness() {
     canvas.dispatch('lostpointercapture', { pointerId: id });
   };
   const config = {
-    ROADS: [], BLOCKS: [], NYC_LANDMARKS: [{ id: 'tower', name: 'Tower', short: 'Tower', x: 1050, z: 2050 }],
+    ROADS: [], BLOCKS: [], LANDMARKS: [],
     ISLAND_BOUNDS: { minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 },
-    getIslandBoundsAtZ: () => ({ westX: -10000, eastX: 10000 })
+    getIslandBoundsAtZ: () => ({ westX: -10000, eastX: 10000 }),
+    getLocationLabel: (x, z) => `${x}, ${z}`,
+    isTypingInField: () => false
   };
-  const { NYCMapSystem } = loadModule(source, {
+  const { CityMapSystem } = loadModule(source, {
     globals: { window, document },
-    imports: { './nyc-geodata.js': { GEO: { frame: {} } }, './city-config.js': config }
+    imports: {
+      './city-config.js': config,
+      './ponteareas-water.js': { WATER_POLYGONS: [], WATER_LINES: [] },
+      './ponteareas-map.js': { PARK_POLYGONS: [], BUILT_POLYGONS: [], FARM_POLYGONS: [] }
+    }
   });
-  const picks = [], toggles = [];
-  const map = new NYCMapSystem({
+  const teleports = [], toggles = [];
+  const map = new CityMapSystem({
     controllerManager: { getActiveEntity: () => ({ position: { x: 1000, z: 2000 } }) },
-    onSelect: ({ x, z, landmark }) => picks.push([x, z, landmark?.id ?? null]),
+    onTeleport: (x, z) => teleports.push([x, z]),
     onToggle: (open) => toggles.push(open)
   });
   // Exercise the real viewport/input state without drawing the map's geographic layers.
@@ -135,7 +196,7 @@ function mapHarness() {
   map.viewZoom = 1;
   map.toggleFullMap(true);
   return {
-    map, canvas, controls, wrapper, window, document, captured, picks, toggles, zoomIn, zoomOut,
+    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, zoomIn, zoomOut, hoverInfo,
     pointer(target, type, id, x = 110, y = 120, pointerType = 'touch', button = 0) {
       const event = { pointerId: id, clientX: x, clientY: y, pointerType, button, preventDefault() {} };
       (captured.has(id) ? canvas : target).dispatch(type, event);
@@ -156,27 +217,28 @@ test('unrelated touches cannot move or release the map pan', () => {
   h.pointer(h.canvas, 'pointercancel', 3);
   assert.equal(h.map.viewCenterX, 1000);
   assert.equal(h.map.isPanning, true);
-  assert.equal(h.picks.length, 0);
+  assert.equal(h.teleports.length, 0);
 
   h.pointer(h.controls, 'pointermove', 1, 130);
   assert.equal(h.map.viewCenterX, 980);
   h.pointer(h.controls, 'pointerup', 1, 130);
   assert.equal(h.map.isPanning, false);
   assert.equal(h.wrapper.classList.contains('is-panning'), false);
-  assert.equal(h.picks.length, 0);
+  assert.equal(h.teleports.length, 0);
 });
 
-test('a normal map tap picks the place once and releases capture', () => {
+test('a normal map tap teleports once and releases capture', () => {
   const h = mapHarness();
   h.pointer(h.canvas, 'pointerdown', 1);
   h.pointer(h.canvas, 'pointerup', 1);
-  assert.deepEqual(h.picks, [[1000, 2000, null]]);
+  assert.deepEqual(h.teleports, [[1000, 2000]]);
+  assert.equal(h.map.waypoint.name, '1000, 2000');
   assert.equal(h.captured.size, 0);
   assert.equal(h.map.isPanning, false);
 });
 
 for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidden', 'close']) {
-  test(`${interruption} cancels a map tap without picking a place or leaving a drag active`, () => {
+  test(`${interruption} cancels a map tap without teleporting or leaving a drag active`, () => {
     const h = mapHarness();
     h.pointer(h.canvas, 'pointerdown', 1);
     if (interruption === 'blur') h.window.dispatch('blur');
@@ -187,7 +249,7 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
     else if (interruption === 'lostpointercapture') h.canvas.releasePointerCapture(1);
     else h.pointer(h.canvas, interruption, 1);
     h.pointer(h.canvas, 'pointerup', 1);
-    assert.equal(h.picks.length, 0);
+    assert.equal(h.teleports.length, 0);
     assert.equal(h.map.isPanning, false);
     assert.equal(h.captured.size, 0);
     assert.equal(h.wrapper.classList.contains('is-panning'), false);
@@ -197,31 +259,25 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
     }
     h.pointer(h.canvas, 'pointerdown', 2);
     h.pointer(h.canvas, 'pointerup', 2);
-    assert.equal(h.picks.length, 1);
+    assert.equal(h.teleports.length, 1);
   });
 }
 
-test('a pointer released outside the map or far from its start picks nothing', () => {
+test('a pointer released outside the map or far from its start does not teleport', () => {
   const h = mapHarness();
   h.pointer(h.canvas, 'pointerdown', 1, 205);
   h.pointer(h.controls, 'pointerup', 1, 215);
   h.pointer(h.canvas, 'pointerdown', 2, 110);
   h.pointer(h.canvas, 'pointerup', 2, 130);
-  assert.equal(h.picks.length, 0);
+  assert.equal(h.teleports.length, 0);
 });
 
-test('a tap near a landmark picks the landmark, whatever the zoom', () => {
+test('mouse hover and zoom buttons remain available without a pan', () => {
   const h = mapHarness();
-  h.pointer(h.canvas, 'pointerdown', 1, 150, 160);
-  h.pointer(h.canvas, 'pointerup', 1, 150, 160);
-  h.map.viewZoom = 0.5;
-  h.pointer(h.canvas, 'pointerdown', 2, 145, 155);
-  h.pointer(h.canvas, 'pointerup', 2, 145, 155);
-  assert.deepEqual(h.picks, [[1050, 2050, 'tower'], [1050, 2050, 'tower']]);
-});
-
-test('zoom buttons remain available without a pan', () => {
-  const h = mapHarness();
+  h.pointer(h.canvas, 'pointermove', 1, 120, 130, 'mouse');
+  assert.equal(h.hoverInfo.textContent, '1010, 2010 · Click to teleport here');
+  h.pointer(h.canvas, 'pointermove', 2, 180, 130);
+  assert.equal(h.hoverInfo.textContent, '1010, 2010 · Click to teleport here', 'untracked touch does not update hover');
   h.zoomIn.dispatch('click');
   assert.equal(h.map.viewZoom, 1.45);
   h.zoomOut.dispatch('click');

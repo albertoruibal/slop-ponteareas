@@ -6,23 +6,26 @@ import {
   STREETS,
   ALL_AVENUES,
   ALL_STREETS,
-  streetZ,
   SIGNAL_TIMING,
   blockAt,
+  isOnRoad,
   fromOldFrame,
-  CENTRAL_PARK_BOUNDS as CPB,
   BLOCKS,
-  LANDMARK_SITES
+  terrainHeightAt
 } from './city-config.js';
 import { cityUniforms, createSteamMaterial, createTreeGrateMaterial, createGodRayMaterial } from './tsl-materials.js';
 import { createTreeField } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeStreetTrees } from './tree-placements.js';
+import { placeVegetationTrees, placeGroundCover } from './vegetation.js';
+import { createGroundCoverField } from './ground-cover.js';
+import { TREE_AREAS } from './ponteareas-map.js';
+import { MFE_AREAS } from './ponteareas-vegetation.js';
+import { WATER_POLYGONS, WATER_LINES } from './ponteareas-water.js';
 import { createSubwayEntranceParts, createFoodCartParts } from './street-props.js';
 import { createSubwayEntrances } from './subway-entrances.js';
-import { pavedPlazaRects, centralParkClearings, parkTreeSites, parkLampSites } from './city-grid.js';
+import { pavedPlazaRects, parkTreeSites, parkLampSites } from './city-grid.js';
 import { pointInPolygon, polygonBounds, distToSegment } from './polygon.js';
-import { hashPos } from './random.js';
 import { bryantParkLawn } from './landmarks.js';
 
 // Instanced street furniture, traffic signals, trees and nearby light pools.
@@ -105,7 +108,7 @@ function createWalkSignalMaterial(clock) {
 
 function buildStreetDetails(scene, renderer, colliders = []) {
   const group = new THREE.Group();
-  group.name = 'ManhattanStreetDetails';
+  group.name = 'PonteareasStreetDetails';
 
   const dummy = new THREE.Object3D();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -125,7 +128,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     metalness: 0.78
   });
   const signalHousingMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xe6a817, // Authentic NYC DOT school-bus/marigold yellow housing
+    color: 0xe6a817, // DOT-style marigold yellow housing
     roughness: 0.38,
     metalness: 0.35,
     side: THREE.DoubleSide // the tunnel visors are open half-tubes
@@ -139,7 +142,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   const pedGlobeGlow = new THREE.MeshBasicNodeMaterial();
   pedGlobeGlow.colorNode = mix(color(0xd4d2c8), color(0xffe4b0).mul(1.95), smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
   const streetBladeMat = new THREE.MeshStandardNodeMaterial({
-    map: createStreetSignBladeTexture('5TH AVE · 42 ST'),
+    map: createStreetSignBladeTexture('PRAZA MAIOR · PONTEAREAS'),
     roughness: 0.32
   });
 
@@ -167,7 +170,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   // Cobra-head luminaire on the end of the arm: flattened grey housing, flat lens underneath
   const lampHousingGeo = new THREE.SphereGeometry(1, 14, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.7, 0.2, 0.3);
   const lampLensGeo = new THREE.CircleGeometry(1, 16).rotateX(Math.PI / 2).scale(0.6, 1, 0.24).translate(0, -0.005, 0);
-  // Classic NYC cast-iron pedestrian post-top globe lightpole (fluted base + shaft + decorative capital + opal globe)
+  // Classic cast-iron pedestrian post-top globe lightpole (fluted base + shaft + decorative capital + opal globe)
   const pedLampPostGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.11, 0.16, 0.85, 10).translate(0, 0.425, 0),
     new THREE.CylinderGeometry(0.065, 0.085, 2.75, 10).translate(0, 2.22, 0),
@@ -176,7 +179,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   const pedGlobeGeo = new THREE.SphereGeometry(0.23, 8, 6).translate(0, 3.84, 0);
 
   // =========================================================================
-  // 1. NYC CANTILEVERED TRAFFIC SIGNALS, STREET BLADES & WALK SIGNALS
+  // 1. CANTILEVERED TRAFFIC SIGNALS, STREET BLADES & WALK SIGNALS
   // =========================================================================
   const poleMatrices = [];
   const armMatrices = [];
@@ -238,7 +241,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     return true;
   };
 
-  // Use each avenue's local width and the street's real runs, including gaps at Central Park and road ends.
+  // Use each avenue's local width and the street's real runs, including gaps at road ends.
   for (const ave of ALL_AVENUES) {
     if (ave.isHighway) continue;
     for (const st of ALL_STREETS) {
@@ -285,7 +288,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
         dummy.updateMatrix();
         poleMatrices.push(dummy.matrix.clone());
 
-        // NYC DOT Green Street Name Sign Blade mounted on pole (y = 4.65m)
+        // Green Street Name Sign Blade mounted on pole (y = 4.65m)
         dummy.position.set(px + c.armDir * 0.68, 4.65, pz);
         dummy.scale.set(1.38, 0.34, 0.08);
         dummy.updateMatrix();
@@ -320,7 +323,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
           tz: pz - c.sz * 1.4
         });
 
-        // Two NYC yellow signal heads hanging from the mast arm: the avenue's (3.1 m out, facing up & down the avenue)
+        // Two yellow signal heads hanging from the mast arm: the avenue's (3.1 m out, facing up & down the avenue)
         // and the cross street's (5.5 m out, turned to face along the street)
         for (const armDist of [3.1, 5.5]) {
           dummy.position.set(px + c.armDir * armDist, 5.42, pz);
@@ -407,7 +410,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
           dummy.updateMatrix();
           armMatrices.push(dummy.matrix.clone());
 
-          // NYC DOT cobra-head LED luminaire on the end of the arm, lens facing the street
+          // Cobra-head LED luminaire on the end of the arm, lens facing the street
           dummy.position.set(headX, 8.08, headZ);
           dummy.rotation.set(0, armYaw, 0);
           dummy.scale.set(1, 1, 1);
@@ -424,7 +427,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
           });
         }
 
-        // Historic NYC cast-iron pedestrian post-top globe lightpoles along avenue sidewalks (with PointLights)
+        // Historic cast-iron pedestrian post-top globe lightpoles along avenue sidewalks (with PointLights)
         const pedFracs = len >= 48 ? [0.16, 0.50, 0.84] : [0.24, 0.76];
         for (const f of pedFracs) {
           const cx = p0.x + dx * f;
@@ -529,14 +532,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   // =========================================================================
   const godRayMat = createGodRayMaterial();
   const godRayGeo = new THREE.PlaneGeometry(54, 92);
-  const canyonShafts = [
-    { x: 0,    y: 42, z: 180,  rotY: 0.32,  rotZ: -0.46 }, // 34th St & 5th Ave (Empire State Canyon)
-    { x: 0,    y: 44, z: 0,    rotY: 0.28,  rotZ: -0.44 }, // 42nd St & 5th Ave (NYPL / Bryant Park)
-    { x: 165,  y: 46, z: 0,    rotY: 0.25,  rotZ: -0.45 }, // 42nd St & Park/Lexington (Grand Central & Chrysler)
-    { x: -110, y: 42, z: -90,  rotY: 0.30,  rotZ: -0.44 }, // 47th St & 6th Ave (Rockefeller Center)
-    { x: -215, y: 40, z: -45,  rotY: 0.35,  rotZ: -0.42 }, // Times Square / Broadway Canyon
-    { x: -55,  y: 48, z: -360, rotY: 0.28,  rotZ: -0.46 }  // 59th St / Central Park South Canyon
-  ];
+  const canyonShafts = [];
   for (const cs of canyonShafts) {
     const shaft = new THREE.Mesh(godRayGeo, godRayMat);
     const at = fromOldFrame(cs.x, cs.z); // (authored on the former compressed grid)
@@ -546,35 +542,19 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   // =========================================================================
-  // 3. CON EDISON ORANGE/WHITE STRIPED STEAM STACKS, NYCDOT SAWHORSE BARRICADES
+  // 3. ORANGE/WHITE STRIPED STEAM STACKS & SAWHORSE BARRICADES
   //    & BILLOWING WIND-DRIFTED VOLUMETRIC STEAM CLOUD TRAILS (REFERENCE PHOTO!)
   // =========================================================================
-  const steamLocations = [
-    { x: 6.4,   z: 96,   windX: -1.0, windZ: -0.18 }, // 5th Ave & 37th St (Buffer zone clear of green bike lane!)
-    { x: -7.5,  z: 148,  windX: 0.95, windZ: -0.22 }, // 5th Ave near 34th St (Empire State Building)
-    { x: 6.4,   z: 48,   windX: -1.0, windZ: 0.15  }, // 5th Ave & 40th St (NYPL / Bryant Park)
-    { x: -8.0,  z: -18,  windX: 0.92, windZ: -0.20 }, // 5th Ave & 43rd St
-    { x: -206,  z: -32,  windX: 0.95, windZ: 0.22  }, // Broadway / Times Square
-    { x: -228,  z: -98,  windX: 1.0,  windZ: -0.15 }, // 7th Ave & 45th St
-    { x: -102,  z: 22,   windX: -0.9, windZ: 0.20  }, // 6th Ave & Bryant Park
-    { x: 118,   z: -12,  windX: -1.0, windZ: -0.15 }, // Park Ave & 42nd St (Grand Central)
-    { x: 212,   z: -26,  windX: 0.92, windZ: 0.18  }, // Lexington Ave & 42nd St (Chrysler Building)
-    { x: 228,   z: -195, windX: -0.9, windZ: 0.16  }, // Lexington Ave & 51st St
-    { x: -118,  z: -148, windX: 0.95, windZ: -0.18 }, // 6th Ave & 48th St (Rockefeller Center)
-    { x: 6.4,   z: 285,  windX: -0.9, windZ: -0.22 }, // 5th Ave & 26th St (Flatiron)
-    { x: 6.4,   z: 615,  windX: -0.9, windZ: 0.18  }, // 5th Ave & Washington Square
-    { x: -212,  z: 1255, windX: 0.95, windZ: -0.20 }  // One WTC / Financial District
-  ];
-  // (authored on the former compressed grid: carried onto the real streets; the Financial District one by One WTC)
+  const steamLocations = [];
+  // (authored on the former compressed grid: carried onto the real streets)
   for (const st of steamLocations) {
-    const wtc = LANDMARK_SITES['One World Trade Center'];
-    const at = st.z > 1000 && wtc ? { x: wtc.x + 48, z: wtc.z - 40 } : fromOldFrame(st.x, st.z);
+    const at = fromOldFrame(st.x, st.z);
     st.x = at.x;
     st.z = at.z;
   }
 
   const steamOrangeMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xff5518, // High-visibility ConEd safety orange
+    color: 0xff5518, // High-visibility safety orange
     roughness: 0.42
   });
   const steamWhiteMat = new THREE.MeshStandardNodeMaterial({
@@ -614,7 +594,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
       }
     }
 
-    // 4-Sided NYCDOT Orange-and-White Striped Wooden Sawhorse Barricades around base of stack
+    // 4-Sided Orange-and-White Striped Wooden Sawhorse Barricades around base of stack
     const bHalf = 0.92;
     const sides = [
       { ox: 0, oz: bHalf, rotY: 0 },
@@ -694,7 +674,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   group.add(steamInstancedSprites);
 
   // =========================================================================
-  // 4. MTA SUBWAY ENTRANCES WITH GLOWING GREEN GLOBE LAMPS
+  // 4. SUBWAY ENTRANCES WITH GLOWING GREEN GLOBE LAMPS
   // =========================================================================
   const subwaySites = createSubwayEntrances(colliders, footprints);
   const subwayMatrices = [];
@@ -717,7 +697,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   // =========================================================================
-  // 5. NYC HOT DOG / HALAL FOOD CARTS
+  // 5. HOT DOG / HALAL FOOD CARTS
   // =========================================================================
   // Keep the whole prop on the sidewalk, outside building lots.
   const findPropSite = (x, z, width, depth) => {
@@ -747,18 +727,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
     return null;
   };
 
-  const cartLocations = [
-    [-17, 152],   // Empire State corner
-    [-17, 25],    // NYPL / Bryant Park
-    [-127, 25],   // 6th Ave & 42nd
-    [-202, -28],  // Times Square
-    [-202, -108], // Duffy Square
-    [127, -25],   // Grand Central
-    [237, -25],   // Chrysler Building corner
-    [-17, -148],  // Rockefeller Center
-    [127, -205],  // Seagram Plaza corner
-    [-17, 325]    // Flatiron Plaza
-  ];
+  const cartLocations = [];
 
   const cartMatrices = [];
   for (const [ox, oz] of cartLocations) {
@@ -815,124 +784,98 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   group.add(mailboxInst);
 
   // =========================================================================
-  // 7. LUSH TREES: PARKS & PLAZAS, CENTRAL PARK WOODLANDS, AVENUE & CROSS-STREET TREES
-  //    London planes, honey locusts & American elms (one unified trunk + crown instanced mesh per species & band)
+  // 7. LUSH TREES: PARKS & PLAZAS, WOODLANDS, AVENUE & CROSS-STREET TREES
+  //    Castiñeiros, carballos, ameneiros & bidueiros (one unified trunk + crown instanced mesh per species & band)
   // =========================================================================
-  const treePositions = []; // { x, y, z, scale, species (0 plane, 1 honey locust, 2 elm / oak) }
+  const treePositions = []; // { x, y, z, scale, species (0 castiñeiro, 1 bidueiro, 2 ameneiro, 3 eucalipto, 4 piñeiro, 5 carballo) }
   const CP_LAWN_Y = 1.19;
-  const mixSpecies = (r, plane, locust) => (r < plane ? 0 : (r < plane + locust ? 1 : 2));
 
 
-  // A. Bryant Park: double allées of London planes on the raised terraces along the Great Lawn's north & south sides
-  //    and its west end, framing the lawn the library's terrace looks out over (the lawn as fitted by landmarks.js)
+  // A. Raised park terraces: double allées of carballos on the raised terraces along the lawn's north & south sides
+  //    and its west end, framing the lawn the terrace looks out over (the lawn as fitted by landmarks.js)
   const bpl = bryantParkLawn;
   if (bpl) {
     const ty = bpl.top - 0.2;
     for (let tx = bpl.minX - 6; tx <= bpl.maxX + 6; tx += 6.5) {
       for (const tz of [bpl.minZ - 5, bpl.minZ - 11.5, bpl.maxZ + 5, bpl.maxZ + 11.5]) {
-        treePositions.push({ x: tx, y: ty, z: tz, scale: 0.8, species: 0 });
+        treePositions.push({ x: tx, y: ty, z: tz, scale: 0.8, species: 5 });
       }
     }
     for (let tz = bpl.minZ; tz <= bpl.maxZ; tz += 6.5) {
-      treePositions.push({ x: bpl.minX - 6, y: ty, z: tz, scale: 0.82, species: 0 });
-      treePositions.push({ x: bpl.minX - 12.5, y: ty, z: tz, scale: 0.76, species: 0 });
+      treePositions.push({ x: bpl.minX - 6, y: ty, z: tz, scale: 0.82, species: 5 });
+      treePositions.push({ x: bpl.minX - 12.5, y: ty, z: tz, scale: 0.76, species: 5 });
     }
   }
 
-  // B. Central Park (59th to 110th St, 5th Ave to Central Park West; city-config.js CENTRAL_PARK_BOUNDS), on the lawn
-  const cp = CPB;
-  // B1. Central Park South (59th St) dense woodland border
-  for (let tx = cp.minX + 8; tx <= cp.maxX - 8; tx += 9.5) {
-    treePositions.push({ x: tx, y: CP_LAWN_Y, z: cp.maxZ - 5, scale: 0.95, species: 0 });
-    treePositions.push({ x: tx + 3.5, y: CP_LAWN_Y, z: cp.maxZ - 16, scale: 1.0, species: mixSpecies(hashPos(tx, 1, 2), 0.5, 0.1) });
-    if (hashPos(tx, 7, 3) > 0.35) {
-      treePositions.push({ x: tx - 2.5, y: CP_LAWN_Y, z: cp.maxZ - 31, scale: 1.05, species: mixSpecies(hashPos(tx, 3, 4), 0.4, 0.15) });
-    }
-  }
-
-  // B2. 5th Avenue & Central Park West perimeter rows inside the park wall
-  for (let tz = cp.maxZ - 10; tz >= cp.minZ + 10; tz -= 14) {
-    treePositions.push({ x: cp.maxX - 5, y: CP_LAWN_Y, z: tz, scale: 0.92, species: mixSpecies(hashPos(tz, 1, 1), 0.55, 0.1) });
-    treePositions.push({ x: cp.maxX - 15, y: CP_LAWN_Y, z: tz - 6, scale: 0.98, species: mixSpecies(hashPos(tz, 2, 1), 0.3, 0.1) });
-    treePositions.push({ x: cp.minX + 5, y: CP_LAWN_Y, z: tz, scale: 0.92, species: mixSpecies(hashPos(tz, 3, 1), 0.55, 0.1) });
-    treePositions.push({ x: cp.minX + 15, y: CP_LAWN_Y, z: tz - 6, scale: 0.98, species: mixSpecies(hashPos(tz, 4, 1), 0.3, 0.1) });
-  }
-
-  // B3. The Mall & Literary Walk quadruple row of towering American Elms (66th to 72nd St)
-  const cpClear = centralParkClearings;
-  const mall = cpClear && cpClear.mall;
-  if (mall) {
-    for (let tz = mall.z0 + 4; tz <= mall.z1 - 4; tz += 9.5) {
-      for (const [dx, sc] of [[-16, 1.08], [-9, 1.0], [9, 1.0], [16, 1.08]]) treePositions.push({ x: mall.x + dx, y: CP_LAWN_Y, z: tz, scale: sc, species: 2 });
-    }
-  }
-
-  // B4. Woodlands: a jittered grid over the park kept clear of the meadows, water, drives, transverses, rock outcrops
-  //     & terraces (laid out by city-grid.js), densest in the Ramble (between the Lake & the 79th St transverse) & the
-  //     North Woods (north of 102nd St), with glades
-  if (cpClear) {
-    const withBox = (pts) => {
-      const b = polygonBounds(pts);
-      return { pts, x0: b.minX - 4, x1: b.maxX + 4, z0: b.minZ - 4, z1: b.maxZ + 4 };
-    };
-    const polys = cpClear.polygons.map(withBox);
-    const drives = cpClear.drives.map((wp) => {
-      const b = withBox(wp.map(([x, z]) => ({ x, z })));
-      return { wp, x0: b.x0 - 4, x1: b.x1 + 4, z0: b.z0 - 4, z1: b.z1 + 4 };
-    });
-    const blocked = (x, z) => {
-      for (const P of polys) {
-        if (x < P.x0 || x > P.x1 || z < P.z0 || z > P.z1) continue;
-        for (const [ox, oz] of [[0, 0], [3.5, 0], [-3.5, 0], [0, 3.5], [0, -3.5]]) if (pointInPolygon(P.pts, x + ox, z + oz)) return true;
-      }
-      for (const D of drives) {
-        if (x < D.x0 || x > D.x1 || z < D.z0 || z > D.z1) continue;
-        for (let i = 0; i < D.wp.length - 1; i++) {
-          const [ax, az] = D.wp[i], [bx, bz] = D.wp[i + 1];
-          if (distToSegment(x, z, ax, az, bx, bz) < 7.5) return true;
-        }
-      }
-      for (const r of cpClear.rects) if (x > r.minX - 2.5 && x < r.maxX + 2.5 && z > r.minZ - 2.5 && z < r.maxZ + 2.5) return true;
-      for (const c of cpClear.circles) if (Math.hypot(x - c.x, z - c.z) < c.r) return true;
-      return false;
-    };
-    const SP = 13;
-    const z79 = streetZ(79);
-    const z102 = streetZ(102);
-    for (let gz = cp.maxZ - 24; gz >= cp.minZ + 12; gz -= SP) {
-      for (let gx = cp.minX + 22; gx <= cp.maxX - 22; gx += SP) {
-        const tx = gx + (hashPos(gx, 2.1, gz) - 0.5) * SP * 0.95;
-        const tz = gz + (hashPos(gz, 5.7, gx) - 0.5) * SP * 0.95;
-        const woods = (tz > z79 && tz < z79 + 300 && tx > cp.minX + 120 && tx < cp.minX + 480) || (tz < z102 && tx < cp.minX + 520);
-        const glade = Math.sin(tx * 0.019 + 1.3) * Math.sin(tz * 0.016 + 0.4) > 0.6;
-        const grove = Math.sin(tx * 0.009 + tz * 0.004) + Math.sin(tz * 0.011 - tx * 0.006 + 2.0); // dense groves vs open scatter
-        const skip = grove > 0.6 ? 0.05 : (grove < -0.8 ? 0.55 : 0.2);
-        if (!woods && (glade || hashPos(tx, 9.1, tz) < skip)) continue;
-        if (blocked(tx, tz)) continue;
-        const r = hashPos(tz, 6.6, tx);
-        const scale = r < 0.18 ? 0.55 + r * 0.8 : 0.72 + Math.pow(r, 0.8) * 0.72; // some young understory trees
-        treePositions.push({ x: tx, y: CP_LAWN_Y, z: tz, scale, species: mixSpecies(hashPos(tx, 4.4, tz), 0.4, 0.15) });
-      }
-    }
-  }
-
-  // B5. The squares, the other parks & the plazas (sites laid out by city-grid.js)
+  // B. The squares, the other parks & the plazas (sites laid out by city-grid.js)
   for (const s of parkTreeSites || []) treePositions.push(s);
+
+  // Water bodies and watercourses stay clear of tree trunks in the OSM woodland/meadow scatter.
+  const waterRings = WATER_POLYGONS.map((ring) => {
+    const pts = ring.map(([x, z]) => ({ x, z }));
+    return { pts, ...polygonBounds(pts) };
+  });
+  const waterLines = WATER_LINES.map((line) => {
+    const pts = line.pts || [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of pts) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    return { pts, half: line.kind === 'river' ? 11 : 3, minX, maxX, minZ, maxZ };
+  });
+  const inWater = (x, z) => {
+    for (const r of waterRings) {
+      if (x < r.minX - 1 || x > r.maxX + 1 || z < r.minZ - 1 || z > r.maxZ + 1) continue;
+      if (pointInPolygon(r.pts, x, z)) return true;
+    }
+    for (const line of waterLines) {
+      if (x < line.minX - line.half || x > line.maxX + line.half
+        || z < line.minZ - line.half || z > line.maxZ + line.half) continue;
+      for (let i = 0; i + 1 < line.pts.length; i++) {
+        const [ax, az] = line.pts[i], [bx, bz] = line.pts[i + 1];
+        if (distToSegment(x, z, ax, az, bx, bz) < line.half) return true;
+      }
+    }
+    return false;
+  };
 
   // Surveyed street trees; parks keep their authored terrain, clearings and tree layouts.
   let sidewalkTreePositions = placeStreetTrees(REAL_TREES, treePositions,
-    (x, z) => !inPlaza(x, z, 1.5) && isClearOfPoles(x, z, 2.2));
+    (x, z) => !inPlaza(x, z, 1.5) && isClearOfPoles(x, z, 2.2) && !isOnRoad(x, z, 0.5));
   for (const tree of sidewalkTreePositions) treePositions.push(tree);
+
+  // Fill MFE25 forest stands (species-aware) plus OSM parkland and meadows left open between the surveyed trees.
+  const vegetationAreas = [...MFE_AREAS, ...(TREE_AREAS || []).filter((a) => a.kind !== 'forest')];
+  const vegetationTrees = placeVegetationTrees(vegetationAreas, treePositions,
+    (x, z) => !inPlaza(x, z, 1.5) && isClearOfPoles(x, z, 2.2), {
+      heightAt: terrainHeightAt,
+      blocked: (x, z) => blockAt(x, z) !== null || isOnRoad(x, z, 1.0) || inWater(x, z)
+    });
+  for (const tree of vegetationTrees) treePositions.push(tree);
+
   const treeField = createTreeField(renderer, treePositions, [...colliders, ...subwayColliders]);
   group.add(treeField.group);
   sidewalkTreePositions = sidewalkTreePositions.filter((t) => treeField.sites.has(t));
-  console.info(`[streetDetails] ${treeField.stats.trees} trees (${sidewalkTreePositions.length} street trees)`);
+  const acceptedVegetation = vegetationTrees.filter((t) => treeField.sites.has(t));
+  console.info(`[streetDetails] ${treeField.stats.trees} trees (${sidewalkTreePositions.length} street trees, ${acceptedVegetation.length} vegetation trees)`);
+
+  // Low grass, ferns, gorse (toxo) and heather (queiruga) under and around the trees, kept off roads, sidewalks, plazas
+  // and water.
+  const coverAreas = [...MFE_AREAS, ...(TREE_AREAS || []).filter((a) => a.kind !== 'forest')];
+  const groundCoverSites = placeGroundCover(coverAreas, (x, z) => !inPlaza(x, z, 1.2), {
+    heightAt: terrainHeightAt,
+    blocked: (x, z) => blockAt(x, z) !== null || isOnRoad(x, z, 0.8) || inWater(x, z)
+  });
+  const groundCoverField = createGroundCoverField(scene, groundCoverSites);
+  group.add(groundCoverField.group);
+  console.info(`[streetDetails] ${groundCoverField.stats.sites} low vegetation clumps`);
 
   const grateMat = createTreeGrateMaterial();
   const pitCurbMat = new THREE.MeshStandardNodeMaterial({ color: 0x484642, roughness: 0.88 });
   const pitSoilMat = new THREE.MeshStandardNodeMaterial({ color: 0x241c14, roughness: 0.96 });
 
-  // Curbside tree pit surrounds & dark soil beds, with concentric cast-iron grates on the Midtown avenues
+  // Curbside tree pit surrounds & dark soil beds, with concentric cast-iron grates along the avenues
   // (pits run along the curb: t.pitRot = PI/2 on cross streets)
   const pitCurbGeo = new THREE.BoxGeometry(1.7, 0.22, 2.6);
   const pitSoilGeo = new THREE.BoxGeometry(1.35, 0.23, 2.25);
@@ -948,19 +891,20 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   pitGrateInst.count = gratedTrees.length;
 
   sidewalkTreePositions.forEach((t, i) => {
+    const baseY = terrainHeightAt(t.x, t.z);
     dummy.rotation.set(0, t.pitRot || 0, 0);
     dummy.scale.set(t.pitS || 1, 1, 1);
-    dummy.position.set(t.x, 0.19, t.z);
+    dummy.position.set(t.x, baseY + 0.19, t.z);
     dummy.updateMatrix();
     pitCurbInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(t.x, 0.20, t.z);
+    dummy.position.set(t.x, baseY + 0.20, t.z);
     dummy.updateMatrix();
     pitSoilInst.setMatrixAt(i, dummy.matrix);
   });
   gratedTrees.forEach((t, i) => {
     dummy.rotation.set(0, 0, 0);
-    dummy.position.set(t.x, 0.225, t.z);
+    dummy.position.set(t.x, terrainHeightAt(t.x, t.z) + 0.225, t.z);
     dummy.updateMatrix();
     pitGrateInst.setMatrixAt(i, dummy.matrix);
   });
@@ -1058,6 +1002,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   function update(camera) {
     if (!camera) return;
     treeField.update(camera.position);
+    groundCoverField.update(camera.position);
     const glow = cityUniforms.uInteriorGlow.value;
     // Increase streetlight intensity toward dusk.
     const lampScale = Math.min(1.25, Math.max(0.0, (glow - 0.36) * 1.15));
@@ -1084,7 +1029,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
       const fade = smoothFade(s._effDist, cobraCutoff * 0.62, cobraCutoff);
       const spot = streetlightSpotPool[i];
       spot.position.set(s.x, s.y, s.z);
-      spot.target.position.set(s.tx, 0.0, s.tz);
+      spot.target.position.set(s.tx, terrainHeightAt(s.tx, s.tz), s.tz);
       spot.target.updateMatrixWorld();
       spot.intensity = 88.0 * lampScale * fade;
     }
@@ -1115,7 +1060,7 @@ function buildStreetDetails(scene, renderer, colliders = []) {
   }
 
   scene.add(group);
-  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, update };
+  return { group, footprints, signalClock, signalIntersections, audioSignals, treeField, groundCoverField, update };
 }
 
 export { buildStreetDetails };

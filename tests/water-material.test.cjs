@@ -16,7 +16,7 @@ const sliceBetween = (startToken, endToken) => {
 };
 
 const pulseAndBox = sliceBetween('const filteredPulse = Fn(', '// Keep distant lit windows');
-const waterFnSrc = sliceBetween('function createWaterMaterial()', '/**\n * Central Park & Manhattan Park');
+const waterFnSrc = sliceBetween('function createWaterMaterial()', '/**\n * Ponteareas Park & Meadow');
 
 const env = {
   posWorld: [-1200, -2.2, 500],
@@ -231,28 +231,16 @@ const helpersSrc = source.slice(noiseStart, noiseEnd) + '\n' + pulseAndBox;
 const createWaterMaterial = vm.runInNewContext(`${helpersSrc}\n${waterFnSrc}\ncreateWaterMaterial;`, sandbox);
 const waterMat = createWaterMaterial();
 
-test('water emissiveNode evaluates skyline reflections at twilight/midnight in uniform-safe control flow', () => {
-  // Hudson River looking east toward Midtown Manhattan
-  env.posWorld = [-1150, -2.2, 0];
-  env.camPos = [-1350, 12, 0];
-  env.fwidthInsideBranch = 0;
-
-  env.interiorGlow = 0.95; // twilight
-  env.skylineRaycastRuns = 0;
-  const twilight = waterMat.emissiveNode.eval();
-  assert.ok(env.skylineRaycastRuns > 0, 'skyline raycast should run at twilight on Hudson River');
-  assert.equal(env.fwidthInsideBranch, 0, 'fwidth must stay outside non-uniform If() for WGSL uniformity');
-  assert.ok(twilight[0] > 0 && twilight[1] > 0 && twilight[2] > 0, `expected lit reflection at twilight: ${twilight}`);
-
-  env.interiorGlow = 1.38; // midnight
-  const midnight = waterMat.emissiveNode.eval();
-  assert.equal(env.fwidthInsideBranch, 0);
-  assert.ok(midnight[0] > twilight[0], 'midnight reflection is brighter than twilight');
-
-  // Central Park Lake (elevated pond above harbourY) reflects Fifth Ave / CPW towers above the treeline at night
-  env.posWorld = [220, 4.0, -2200];
-  env.camPos = [180, 15.0, -2200];
-  const parkLake = waterMat.emissiveNode.eval();
-  assert.equal(env.fwidthInsideBranch, 0);
-  assert.ok(parkLake[0] > 0 && parkLake[1] > 0 && parkLake[2] > 0, `expected Central Park lake reflection: ${parkLake}`);
+test('water material builds unit wave normals, bounded roughness and estuary colour', () => {
+  env.posWorld = [-541, 0.03, -597];
+  env.camPos = [-500, 20, -550];
+  const normal = waterMat.normalNode.eval();
+  assert.ok(normal.length === 3 && Math.abs(Math.hypot(...normal) - 1) < 1e-6, `unit wave normal: ${normal}`);
+  const roughness = waterMat.roughnessNode.eval()[0];
+  assert.ok(roughness >= 0.08 && roughness <= 0.65, `bounded roughness: ${roughness}`);
+  const metalness = waterMat.metalnessNode.eval()[0];
+  assert.ok(metalness >= 0 && metalness <= 0.9, `Fresnel metalness: ${metalness}`);
+  const colour = waterMat.colorNode.eval();
+  assert.ok(colour.every((c) => Number.isFinite(c) && c > 0), `estuary colour: ${colour}`);
+  assert.equal(waterMat.emissiveNode, undefined, 'no skyline reflection node');
 });
