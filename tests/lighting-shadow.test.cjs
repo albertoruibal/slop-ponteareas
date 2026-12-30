@@ -779,13 +779,13 @@ function makeChaseCamera({ x = -1135.4, y = 3.13, z = 1204.1, yawDeg = 20, rever
   return cam;
 }
 
-test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front of cascade near across all yaws and presets', () => {
-  // 30 Hudson Yards (height 386 m) casting onto 9th Ave & W 26th St (~670-753 m downstream at Golden Hour)
-  const hudsonYardsCenter = new Vector3((-1542 - 1423.5) * 0.5, 386 * 0.5, (734 + 897.5) * 0.5);
-  const hudsonYardsSphere = new Sphere(hudsonYardsCenter, Math.hypot(59.25, 193, 81.75));
-  const hudsonYardsRoofNW = new Vector3(-1542, 386, 734);
+test('extended cascade ceiling keeps 386 m and 541 m towers in front of cascade near across all yaws and presets', () => {
+  // A 386 m tower casting onto the street (~670-753 m downstream at Golden Hour)
+  const towerCenter = new Vector3((-1542 - 1423.5) * 0.5, 386 * 0.5, (734 + 897.5) * 0.5);
+  const towerSphere = new Sphere(towerCenter, Math.hypot(59.25, 193, 81.75));
+  const towerRoofNW = new Vector3(-1542, 386, 734);
 
-  // Stock SunLightShadow with far = 220 clips 30 Hudson Yards' roof in the NNW view and culls the whole tower in SSE view.
+  // Stock SunLightShadow with far = 220 clips the roof in the NNW view and culls the whole tower in SSE view.
   {
     const stockLight = new SunLight();
     stockLight.position.set(-0.44, 0.58, -0.68).normalize();
@@ -797,11 +797,11 @@ test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front o
     stockLight.shadow.camera._reversedDepth = true;
 
     stockLight.shadow.updateMatrices(stockLight, makeChaseCamera({ yawDeg: 20 }));
-    assert.ok(stockLight.shadow.getFrustum(1).planes[5].distanceToPoint(hudsonYardsRoofNW) < 0);
+    assert.ok(stockLight.shadow.getFrustum(1).planes[5].distanceToPoint(towerRoofNW) < 0);
 
     stockLight.shadow.updateMatrices(stockLight, makeChaseCamera({ yawDeg: 215 }));
-    assert.equal(stockLight.shadow.getFrustum(0).intersectsSphere(hudsonYardsSphere), false);
-    assert.equal(stockLight.shadow.getFrustum(1).intersectsSphere(hudsonYardsSphere), false);
+    assert.equal(stockLight.shadow.getFrustum(0).intersectsSphere(towerSphere), false);
+    assert.equal(stockLight.shadow.getFrustum(1).intersectsSphere(towerSphere), false);
   }
 
   // LightingSystem extends each cascade upstream along +Z (sun) so every tower up to 550 m stays inside [near, far].
@@ -817,13 +817,13 @@ test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front o
   for (const yawDeg of [0, 20, 45, 90, 135, 180, 215, 270, 315]) {
     const cam = makeChaseCamera({ yawDeg });
     shadow.updateMatrices(lighting.sunLight, cam);
-    assert.ok(shadow.getFrustum(0).planes[5].distanceToPoint(hudsonYardsRoofNW) > 0);
-    assert.ok(shadow.getFrustum(1).planes[5].distanceToPoint(hudsonYardsRoofNW) > 0);
-    assert.equal(shadow.getFrustum(0).intersectsSphere(hudsonYardsSphere), true);
-    assert.equal(shadow.getFrustum(1).intersectsSphere(hudsonYardsSphere), true);
+    assert.ok(shadow.getFrustum(0).planes[5].distanceToPoint(towerRoofNW) > 0);
+    assert.ok(shadow.getFrustum(1).planes[5].distanceToPoint(towerRoofNW) > 0);
+    assert.equal(shadow.getFrustum(0).intersectsSphere(towerSphere), true);
+    assert.equal(shadow.getFrustum(1).intersectsSphere(towerSphere), true);
   }
 
-  // Even a 541 m supertall (One WTC) casting a shadow down to street level stays in front of near in all 4 presets.
+  // Even a 541 m supertall casting a shadow down to street level stays in front of near in all 4 presets.
   for (const preset of ['golden', 'midday', 'twilight', 'midnight']) {
     lighting.applyPreset(preset, true);
     const sunDir = lighting.sunLight.position.clone().normalize();
@@ -840,6 +840,15 @@ test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front o
       shadow.getFrustum(1).planes[5].distanceToPoint(towerTop) > 0,
       `541 m supertall stays in front of Cascade 1 near plane in '${preset}' preset`
     );
+  }
+});
+
+test('every time-of-day preset leaves the carriageways bone dry', () => {
+  const { LightingSystem, THREE, cityUniforms } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
+  for (const preset of ['golden', 'midday', 'twilight', 'midnight']) {
+    lighting.applyPreset(preset, true);
+    assert.equal(cityUniforms.uRoadWetness.value, 0, `'${preset}' keeps standing water off the roads`);
   }
 });
 

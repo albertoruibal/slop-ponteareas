@@ -7,14 +7,14 @@ import { G_BUFFER_LAYER, DEFERRED_LAYER, FORWARD_LAYER } from './scene-culling.j
 // visible pixel hides its group from the G-buffer and scene passes. The boxes write no colour or depth. A query's result
 // arrives a frame or more later, so:
 // - boxes are a little larger than what they hold, and a group is hidden only after a few results in a row;
-// - a group shows again with the first result that says so, whenever its box leaves the view, and on camera cuts.
+// - a group shows again with the first result that says so, whenever its box leaves the view, and on camera cuts or turns.
 // Shadows are unaffected: the shadow cameras render layer 0, which hidden meshes stay on.
 
 const CELL = 300; // m
 const MARGIN = 2; // m, on every side of a box
 const HIDE_AFTER = 3; // results in a row
 const CUT_DISTANCE = 15; // m the camera moves in a frame when it is not driven or flown there
-const CUT_COS = Math.cos(0.35);
+const CUT_COS = Math.cos(0.02); // rad a turn in a frame: stale hidden groups would leave holes while the camera swings round
 const DRAWN_LAYERS = (1 << G_BUFFER_LAYER) | (1 << DEFERRED_LAYER) | (1 << FORWARD_LAYER);
 
 const state = { groups: [], position: new THREE.Vector3(Infinity, 0, 0), direction: new THREE.Vector3(), frame: 0 };

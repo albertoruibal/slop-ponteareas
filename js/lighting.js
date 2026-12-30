@@ -27,10 +27,9 @@ import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
 
-// The sun and moon sit where they really are over New York (40.7° N) on one day in late May / mid-July, when the
-// low evening sun lines up with the cross streets ("Manhattanhenge"). Positions are an elevation above the horizon
-// and a compass bearing in degrees from true north; the street grid, and with it the world's -z axis, points 29°
-// east of true north.
+// The sun and moon sit where they really are over Ponteareas (42.2° N) on one day in late May / mid-July, when the
+// low evening sun lines up with the east-west streets. Positions are an elevation above the horizon and a compass
+// bearing in degrees from true north; the world's -z axis points true north.
 const GRID_BEARING = 29.02;
 function skyDirection(elevation, bearing) {
   const el = elevation * Math.PI / 180;
@@ -64,7 +63,8 @@ const TIME_PRESETS = {
     fogColor: 0xdcc5ae,
     fogDensity: 0.00024,
     interiorGlow: 0.48,
-    roadWetness: 0.28,
+    roadWetness: 0.0,
+    mistDensity: 0.28,
     envIntensity: 0.54,
     mieCoefficient: 0.03, // the evening haze
     cloudCoverage: 0.36,
@@ -87,7 +87,8 @@ const TIME_PRESETS = {
     fogColor: 0xc6dcf2,
     fogDensity: 0.00018,
     interiorGlow: 0.24,
-    roadWetness: 0.08,
+    roadWetness: 0.0,
+    mistDensity: 0.08,
     envIntensity: 0.58,
     mieCoefficient: 0.02, // the clearest air of the day
     cloudCoverage: 0.32,
@@ -111,7 +112,8 @@ const TIME_PRESETS = {
     fogColor: 0x353c58,
     fogDensity: 0.00032,
     interiorGlow: 1.25,
-    roadWetness: 0.55,
+    roadWetness: 0.0,
+    mistDensity: 0.55,
     envIntensity: 0.5,
     mieCoefficient: 0.02, // a narrower glow over the set sun
     cloudCoverage: 0.40,
@@ -135,7 +137,8 @@ const TIME_PRESETS = {
     fogColor: 0x1a1816,
     fogDensity: 0.0002, // the city's lights carry for kilometres
     interiorGlow: 1.55,
-    roadWetness: 0.62,
+    roadWetness: 0.0,
+    mistDensity: 0.62,
     envIntensity: 0.30,
     mieCoefficient: 0.025,
     cloudCoverage: 0.22,
@@ -149,7 +152,7 @@ const TIME_PRESETS = {
 
 // A preset in a form that blends into another: its colours (linear), directions and amounts
 const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'fogColor', 'glowZenith', 'glowHorizon'];
-const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'envIntensity',
+const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'mistDensity', 'envIntensity',
   'mieCoefficient', 'cloudCoverage', 'cloudDensity', 'nightFactor'];
 
 function lightingState() {
@@ -218,8 +221,7 @@ class LightingSystem {
     this.scene.background = null;
 
     // Physical Preetham SkyMesh + Beer-Powder Clouds (from three/addons/objects/SkyMesh.js). Its unit box must contain
-    // the camera wherever it flies over the 1:1 harbour (Manhattan alone is 13.6 km long; it renders at the far plane
-    // whatever its size)
+    // the camera wherever it flies over the 1:1 terrain (it renders at the far plane whatever its size)
     this.sky = new SkyMesh();
     this.sky.scale.setScalar(200000);
     this.sky.rayleigh.value = RAYLEIGH;
@@ -239,7 +241,7 @@ class LightingSystem {
     this.uHazeSunDir = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
     this.uHazeSunColor = uniform(new THREE.Color(0x000000)).setGroup(renderGroup);
     // The sky light SkyMesh leaves out, added under it: its single scattering misses the light scattered more than once,
-    // the blue that fills the sky away from a low sun and the twilight sky, and Manhattan's night sky is light-polluted
+    // the blue that fills the sky away from a low sun and the twilight sky, and the town's night sky is light-polluted
     // (a dull warm glow along the horizon, darker overhead)
     this.uGlowZenith = uniform(new THREE.Color(0x000000));
     this.uGlowHorizon = uniform(new THREE.Color(0x000000));
@@ -272,9 +274,9 @@ class LightingSystem {
     // Suppress shadow acne along the surface normal in world units
     // so short casters like cars, curbs, tree trunks, and pedestrians keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
-    // SunLightShadow raises its caster ceiling by camera.far (220 m), which slices tall skyscrapers (up to One WTC
-    // at 541 m) when their shadows reach several blocks downstream. Shift each cascade camera upstream along its
-    // local +Z (sun) axis so every Manhattan tower stays in front of the cascade near plane, for suns down to 5°
+    // SunLightShadow raises its caster ceiling by camera.far (220 m), which slices tall buildings (up to 541 m)
+    // when their shadows reach several blocks downstream. Shift each cascade camera upstream along its
+    // local +Z (sun) axis so every tall building stays in front of the cascade near plane, for suns down to 5°
     // (a 550 m tower's shadow then reaches 6.3 km).
     const origUpdateMatrices = this.sunLight.shadow.updateMatrices;
     this.sunLight.shadow.updateMatrices = function (light, viewCamera) {
@@ -305,6 +307,7 @@ class LightingSystem {
     // so helicopter / observatory views stay clearer than the horizon.
     this.uFogDensity = uniform(TIME_PRESETS.golden.fogDensity).setGroup(renderGroup);
     this.uFogHeight = uniform(900.0).setGroup(renderGroup);
+    this.uLowMist = uniform(TIME_PRESETS.golden.mistDensity * 0.0008).setGroup(renderGroup);
     if (this.envRenderTarget) this.scene.fogNode = this.createAerialFogNode();
   }
 
@@ -322,7 +325,12 @@ class LightingSystem {
     const ea = exp(ya.div(H).negate());
     const eb = exp(yb.div(H).negate());
     const meanDensity = select(abs(dy).greaterThan(1.0), ea.sub(eb).mul(H).div(dy), ea);
-    const tau = this.uFogDensity.mul(dist).mul(meanDensity);
+    const lowH = float(18.0);
+    const ea0 = exp(ya.div(lowH).negate());
+    const eb0 = exp(yb.div(lowH).negate());
+    const lowMean = select(abs(dy).greaterThan(1.0), ea0.sub(eb0).mul(lowH).div(dy), ea0);
+    const tauLow = this.uLowMist.mul(dist).mul(lowMean);
+    const tau = this.uFogDensity.mul(dist).mul(meanDensity).add(tauLow);
     const factor = float(1.0).sub(exp(tau.mul(tau).negate()));
     // Sunlight the haze along the view ray scatters toward the eye, with the sky's own forward-peaked Mie phase
     // (Henyey-Greenstein): the air glows down a street that faces a low sun, from a few hundred metres on
@@ -390,6 +398,7 @@ class LightingSystem {
     this.scene.fog.color.copy(s.fogColor);
     this.scene.fog.density = s.fogDensity;
     if (this.uFogDensity) this.uFogDensity.value = s.fogDensity;
+    if (this.uLowMist) this.uLowMist.value = s.mistDensity * 0.0008;
 
     // Update physical Preetham SkyMesh uniforms
     this.sky.mieCoefficient.value = s.mieCoefficient;

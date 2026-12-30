@@ -105,6 +105,14 @@ test('a hidden group shows when its box leaves the view, and on a camera cut', (
   assert.equal(drawn(), true, 'the camera jumped');
 });
 
+test('a group shows when the camera turns quickly', () => {
+  const { camera, frame, drawn, hide } = setup();
+  hide();
+  camera.direction = new Vector3(Math.sin(0.05), 0, Math.cos(0.05));
+  frame(true);
+  assert.equal(drawn(), true, 'a turn in a frame clears earlier occlusion results');
+});
+
 test('a group is not tested with the camera inside its box or beyond its cull distance', () => {
   const { query, camera, frame, drawn, hide } = setup();
   hide();

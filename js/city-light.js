@@ -128,7 +128,12 @@ const distantSunlight = Fn(() => {
   const at = positionWorld.xz.add(normalWorld.xz.mul(CELL * 1.25));
   const uv = at.sub(vec2(map.minX, map.minZ)).div(vec2(map.width * CELL, map.depth * CELL));
   const height = texture(shade.texture, uv).level(0).r;
-  const lit = smoothstep(height.sub(SHADE_BIAS), height.add(SHADE_BIAS), positionWorld.y.add(SHADE_BIAS * 2));
+  // A cell with no building shade stores 0. Treat it as open ground instead of a shadow starting at y = 0: Ponteareas'
+  // terrain drops well below the reference height, and an open valley must not be left unlit at a distance.
+  const lit = height.greaterThan(0.01).select(
+    smoothstep(height.sub(SHADE_BIAS), height.add(SHADE_BIAS), positionWorld.y.add(SHADE_BIAS * 2)),
+    float(1)
+  );
   return mix(float(1), lit, smoothstep(shade.reach.mul(FADE_START), shade.reach, positionView.z.negate()));
 });
 
