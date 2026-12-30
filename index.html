@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Slop New York</title>
+  <title>Slop Ponteareas</title>
   <link rel="icon" href="data:," />
-  <meta name="description" content="Photorealistic GTA-style 3D Slop New York simulation built with Three.js WebGPURenderer and TSL shaders featuring complete Manhattan street map (125th St to Battery Park), third-person navigation (Person, Car, Cyclist, Helicopter), and 11 cinematic cameras at 60 FPS." />
+  <meta name="description" content="Photorealistic GTA-style 3D Slop Ponteareas simulation built with Three.js WebGPURenderer and TSL shaders featuring Cadastre building footprints, OpenStreetMap streets and land cover, and MFE25 vegetation in Ponteareas, Galicia, third-person navigation (Person, Car, Cyclist, Helicopter), and cinematic cameras." />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <!-- three.js r188 (npm, served by jsDelivr) -->
   <script type="importmap">
@@ -19,79 +19,88 @@
     }
   </script>
   <!-- Fetch the city modules in parallel before stylesheets; the module graph controls evaluation order. -->
-  <link rel="modulepreload" href="./js/nyc-geodata.js" />
+  <link rel="modulepreload" href="./js/ponteareas-geodata.js" />
+  <link rel="modulepreload" href="./js/ponteareas-terrain-data.js" />
+  <link rel="modulepreload" href="./js/ponteareas-terrain.js" />
   <link rel="modulepreload" href="./js/city-config.js" />
+  <link rel="modulepreload" href="./js/ponteareas-water.js" />
+  <link rel="modulepreload" href="./js/ponteareas-map.js" />
+  <link rel="modulepreload" href="./js/ponteareas-vegetation.js" />
   <link rel="modulepreload" href="./js/polygon.js" />
   <link rel="modulepreload" href="./js/random.js" />
   <link rel="modulepreload" href="./js/batching.js" />
-  <link rel="modulepreload" href="./js/billboard-ads.js" />
-  <link rel="modulepreload" href="./js/billboards.js" />
-  <link rel="modulepreload" href="./js/tsl-materials.js" />
-  <link rel="modulepreload" href="./js/trees.js" />
-  <link rel="modulepreload" href="./js/tree-impostors.js" />
-  <link rel="modulepreload" href="./js/tree-placements.js" />
-  <link rel="modulepreload" href="./js/tree-geodata.js" />
-  <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
-  <link rel="modulepreload" href="./js/vehicles.js" />
-  <link rel="modulepreload" href="./js/cars.js" />
-  <link rel="modulepreload" href="./js/bus.js" />
-  <link rel="modulepreload" href="./js/helicopter.js" />
-  <link rel="modulepreload" href="./js/bicycle.js" />
-  <link rel="modulepreload" href="./js/vehicle-lights.js" />
-  <link rel="modulepreload" href="./js/vehicle-physics.js" />
-  <link rel="modulepreload" href="./js/pedestrians.js" />
-  <link rel="modulepreload" href="./js/ragdoll.js" />
-  <link rel="modulepreload" href="./js/lighting.js" />
-  <link rel="modulepreload" href="./js/city-light.js" />
-  <link rel="modulepreload" href="./js/soft-shadows.js" />
-  <link rel="modulepreload" href="./js/street-light.js" />
-  <link rel="modulepreload" href="./js/building-reflections.js" />
-  <link rel="modulepreload" href="./js/city-grid.js" />
-  <link rel="modulepreload" href="./js/boroughs.js" />
-  <link rel="modulepreload" href="./js/buildings.js" />
-  <link rel="modulepreload" href="./js/building-details.js" />
-  <link rel="modulepreload" href="./js/storefront-details.js" />
-  <link rel="modulepreload" href="./js/building-geodata.js" />
-  <link rel="preload" href="./js/building-geodata.bin.gz" as="fetch" crossorigin />
-  <link rel="modulepreload" href="./js/building-footprints.js" />
-  <link rel="modulepreload" href="./js/building-collision.js" />
-  <link rel="modulepreload" href="./js/fire-escapes.js" />
-  <link rel="modulepreload" href="./js/landmarks.js" />
-  <link rel="modulepreload" href="./js/street-details.js" />
-  <link rel="modulepreload" href="./js/street-props.js" />
-  <link rel="modulepreload" href="./js/subway-geodata.js" />
-  <link rel="modulepreload" href="./js/subway-entrances.js" />
-  <link rel="modulepreload" href="./js/road-network.js" />
-  <link rel="modulepreload" href="./js/road-paint.js" />
-  <link rel="modulepreload" href="./js/traffic.js" />
-  <link rel="modulepreload" href="./js/pedestrian-system.js" />
-  <link rel="modulepreload" href="./js/pedestrian-routes.js" />
-  <link rel="modulepreload" href="./js/controllers.js" />
-  <link rel="modulepreload" href="./js/touch-controls.js" />
-  <link rel="modulepreload" href="./js/gamepad-controls.js" />
-  <link rel="modulepreload" href="./js/cameras.js" />
-  <link rel="modulepreload" href="./js/nyc-map.js" />
-  <link rel="modulepreload" href="./js/compass.js" />
-  <link rel="modulepreload" href="./js/scene-culling.js" />
-  <link rel="modulepreload" href="./js/occlusion-culling.js" />
-  <link rel="modulepreload" href="./js/deferred.js" />
-  <link rel="modulepreload" href="./js/post-processing.js" />
-  <link rel="modulepreload" href="./js/audio-synthesis.js" />
+  <link rel="modulepreload" href="./js/audio-acoustics.js" />
   <link rel="modulepreload" href="./js/audio-events.js" />
   <link rel="modulepreload" href="./js/audio-sources.js" />
-  <link rel="modulepreload" href="./js/audio-acoustics.js" />
+  <link rel="modulepreload" href="./js/audio-synthesis.js" />
   <link rel="modulepreload" href="./js/audio-system.js" />
-  <link rel="modulepreload" href="./js/loading.js" />
-  <link rel="modulepreload" href="./js/rendering.js" />
+  <link rel="modulepreload" href="./js/bicycle.js" />
+  <link rel="modulepreload" href="./js/billboard-ads.js" />
+  <link rel="modulepreload" href="./js/billboards.js" />
+  <link rel="modulepreload" href="./js/boroughs.js" />
+  <link rel="modulepreload" href="./js/building-collision.js" />
+  <link rel="modulepreload" href="./js/building-details.js" />
+  <link rel="modulepreload" href="./js/building-footprints.js" />
+  <link rel="modulepreload" href="./js/building-geodata.js" />
+  <link rel="modulepreload" href="./js/building-ground.js" />
+  <link rel="modulepreload" href="./js/building-parts-geodata.js" />
+  <link rel="modulepreload" href="./js/building-reflections.js" />
+  <link rel="modulepreload" href="./js/building-style.js" />
+  <link rel="modulepreload" href="./js/buildings.js" />
+  <link rel="modulepreload" href="./js/bus.js" />
+  <link rel="modulepreload" href="./js/cameras.js" />
+  <link rel="modulepreload" href="./js/cars.js" />
+  <link rel="modulepreload" href="./js/city-grid.js" />
+  <link rel="modulepreload" href="./js/city-light.js" />
+  <link rel="modulepreload" href="./js/city-map.js" />
+  <link rel="modulepreload" href="./js/compass.js" />
+  <link rel="modulepreload" href="./js/controllers.js" />
+  <link rel="modulepreload" href="./js/deferred.js" />
+  <link rel="modulepreload" href="./js/gamepad-controls.js" />
+  <link rel="modulepreload" href="./js/ground-cover.js" />
+  <link rel="modulepreload" href="./js/helicopter.js" />
   <link rel="modulepreload" href="./js/interface.js" />
+  <link rel="modulepreload" href="./js/landmarks.js" />
+  <link rel="modulepreload" href="./js/lighting.js" />
+  <link rel="modulepreload" href="./js/loading.js" />
+  <link rel="modulepreload" href="./js/occlusion-culling.js" />
+  <link rel="modulepreload" href="./js/pedestrian-routes.js" />
+  <link rel="modulepreload" href="./js/pedestrian-system.js" />
+  <link rel="modulepreload" href="./js/pedestrians.js" />
+  <link rel="modulepreload" href="./js/post-processing.js" />
+  <link rel="modulepreload" href="./js/ragdoll.js" />
+  <link rel="modulepreload" href="./js/rendering.js" />
+  <link rel="modulepreload" href="./js/road-network.js" />
+  <link rel="modulepreload" href="./js/road-paint.js" />
+  <link rel="modulepreload" href="./js/roof-geodata.js" />
+  <link rel="modulepreload" href="./js/scene-culling.js" />
   <link rel="modulepreload" href="./js/shader-warmup.js" />
+  <link rel="modulepreload" href="./js/soft-shadows.js" />
+  <link rel="modulepreload" href="./js/street-details.js" />
+  <link rel="modulepreload" href="./js/street-light.js" />
+  <link rel="modulepreload" href="./js/street-props.js" />
+  <link rel="modulepreload" href="./js/subway-entrances.js" />
+  <link rel="modulepreload" href="./js/subway-geodata.js" />
+  <link rel="modulepreload" href="./js/touch-controls.js" />
+  <link rel="modulepreload" href="./js/traffic.js" />
+  <link rel="modulepreload" href="./js/tree-geodata.js" />
+  <link rel="modulepreload" href="./js/tree-impostors.js" />
+  <link rel="modulepreload" href="./js/tree-placements.js" />
+  <link rel="modulepreload" href="./js/trees.js" />
+  <link rel="modulepreload" href="./js/tsl-materials.js" />
+  <link rel="modulepreload" href="./js/vegetation.js" />
+  <link rel="modulepreload" href="./js/vehicle-lights.js" />
+  <link rel="modulepreload" href="./js/vehicle-physics.js" />
+  <link rel="modulepreload" href="./js/vehicles.js" />
   <link rel="modulepreload" href="./js/main.js" />
+  <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
+  <link rel="preload" href="./js/building-geodata.bin.gz" as="fetch" crossorigin />
   <script type="module" src="./js/main.js"></script>
   <!-- Barlow Semi Condensed: a typeface drawn after highway signs & license plates -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261230-handbrake" />
+  <link rel="stylesheet" href="./css/style.css?v=20261230-hud-fps" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -114,14 +123,34 @@
   <!-- Loading screen -->
   <div id="loading-overlay" role="status" aria-live="polite">
     <div class="loader">
-      <div class="loader-title">Slop New York</div>
+      <div class="loader-title">Slop Ponteareas</div>
       <div class="loader-track" aria-hidden="true"><span id="loading-progress" class="loader-fill"></span></div>
       <div id="loading-status">Loading city code and data...</div>
     </div>
   </div>
 
   <!-- 3D WebGPU viewport -->
-  <main id="canvas-container" aria-label="3D Interactive Slop New York Viewport"></main>
+  <main id="canvas-container" aria-label="3D Interactive Slop Ponteareas Viewport"></main>
+
+  <header class="hud hud-top-left">
+    <div class="panel brand">
+      <span class="cc-logo" role="img" aria-label="Centola Coder" title="Centola Coder">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <rect class="cc-logo-tile" width="64" height="64" rx="18" />
+          <path class="cc-logo-c" d="M43.04 44.26A16.5 16.5 0 1 1 43.04 19.74" />
+          <path class="cc-logo-prompt" d="M28 24.5 36.5 32 28 39.5" />
+        </svg>
+      </span>
+      <div class="brand-titles">
+        <div class="brand-heading">
+          <h1>Slop Ponteareas</h1>
+          <a class="repo-link" href="https://github.com/mrdoob/slop-ponteareas/" target="_blank" rel="noopener noreferrer" aria-label="Slop Ponteareas on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="brand-subtitle">three.js · WebGPU · TSL · <a class="repo-link" href="./NOTICE" target="_blank" rel="noopener noreferrer">Data credits</a></div>
+      </div>
+    </div>
+    <div id="hud-fps"></div>
+  </header>
 
   <!-- While playing: the compass, the street, the speed. Everything else is in the menu. -->
   <div id="hud">
@@ -133,7 +162,6 @@
       <span class="readout-speed"><span id="hud-speed">0</span><small>mph</small></span>
     </div>
   </div>
-  <div id="hud-fps"></div>
   <button id="btn-menu" type="button" title="Menu [Esc]" aria-label="Menu">
     <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
   </button>
@@ -162,17 +190,12 @@
         </div>
       </div>
       <div class="map-places">
-        <input id="fullmap-search" type="text" placeholder="Search" aria-label="Search street or landmark" autocomplete="off" spellcheck="false" />
+        <input id="fullmap-search" type="text" placeholder="Search streets &amp; landmarks — Praza Maior, Río Tea…" aria-label="Search street or landmark" autocomplete="off" spellcheck="false" />
         <div class="place-list">
-          <button class="place" data-teleport="empire" type="button">Empire State Building</button>
-          <button class="place" data-teleport="timessq" type="button">Times Square</button>
-          <button class="place" data-teleport="chrysler" type="button">Chrysler Building</button>
-          <button class="place" data-teleport="grandcentral" type="button">Grand Central</button>
-          <button class="place" data-teleport="bryant" type="button">Bryant Park</button>
-          <button class="place" data-teleport="flatiron" type="button">Flatiron Building</button>
-          <button class="place" data-teleport="centralpark" type="button">Central Park</button>
-          <button class="place" data-teleport="henge" type="button">Manhattanhenge</button>
-          <button class="place" data-teleport="owtc" type="button">One World Trade Center</button>
+          <button class="place" data-teleport="praza" type="button">Praza Maior</button>
+          <button class="place" data-teleport="sanmiguel" type="button">Igrexa de San Miguel</button>
+          <button class="place" data-teleport="concello" type="button">Concello de Ponteareas</button>
+          <button class="place" data-teleport="remedios" type="button">A Ponte dos Remedios</button>
         </div>
       </div>
       <div id="map-place" class="map-place" hidden>
@@ -187,7 +210,7 @@
         <button id="map-zoom-in" type="button" title="Zoom in" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
         <button id="map-zoom-out" type="button" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
         <button id="map-center-player" type="button" title="Around you" aria-label="Center on player"><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg></button>
-        <button id="map-view-all" type="button" title="All of Manhattan" aria-label="Fit all of Manhattan"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+        <button id="map-view-all" type="button" title="All of Ponteareas" aria-label="Fit all of Ponteareas"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
       </div>
     </div>
 
@@ -212,13 +235,12 @@
       <button class="choice" data-camera="pov" type="button">First person <kbd>7</kbd></button>
       </div>
       <div class="choice-row">
-      <button class="choice" data-camera="centralPark" type="button">Central Park</button>
-      <button class="choice" data-camera="fifthAve" type="button">5th Avenue <kbd>8</kbd></button>
-      <button class="choice" data-camera="timesSquare" type="button">Times Square <kbd>9</kbd></button>
-      <button class="choice" data-camera="chryslerGCT" type="button">42nd Street <kbd>0</kbd></button>
-      <button class="choice" data-camera="observatory" type="button">Empire State deck</button>
-      <button class="choice" data-camera="bryantPark" type="button">Bryant Park</button>
-      <button class="choice" data-camera="waterfront" type="button">East River</button>
+      <button class="choice" data-camera="prazaMaior" type="button">Praza Maior <kbd>8</kbd></button>
+      <button class="choice" data-camera="sanMiguel" type="button">San Miguel <kbd>9</kbd></button>
+      <button class="choice" data-camera="concello" type="button">Concello <kbd>0</kbd></button>
+      <button class="choice" data-camera="rioTea" type="button">Río Tea</button>
+      <button class="choice" data-camera="remedios" type="button">Ponte dos Remedios</button>
+      <button class="choice" data-camera="observatory" type="button">Ponteareas aerial</button>
       <button class="choice" data-camera="drone" type="button">Drone</button>
       </div>
     </div>
@@ -230,7 +252,8 @@
         <button id="opt-hud" class="choice" type="button" aria-pressed="true">HUD <span class="value">On</span> <kbd>H</kbd></button>
       </div>
       <dl id="menu-keys" class="menu-keys"></dl>
-      <a class="repo-link" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer">Slop New York on GitHub</a>
+      <a class="repo-link" href="https://github.com/mrdoob/slop-ponteareas/" target="_blank" rel="noopener noreferrer">Slop Ponteareas on GitHub</a>
+      <a class="repo-link" href="./NOTICE" target="_blank" rel="noopener noreferrer">Data credits</a>
     </div>
 
     <nav class="menu-tabs" aria-label="Menu sections">

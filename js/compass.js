@@ -1,11 +1,10 @@
-import { GEO } from './nyc-geodata.js';
-import { NYC_LANDMARKS } from './city-config.js';
+import { LANDMARKS as NYC_LANDMARKS } from './city-config.js';
 
 // The compass across the top of the screen: the true bearing the camera looks along, with the destination and the
 // nearest landmarks ahead marked at their own bearings.
 
 const FONT = '"Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-const GRID_BEARING = (GEO.frame && GEO.frame.bearingDeg) || 29.02; // Manhattan's grid north, degrees east of true north
+const GRID_BEARING = 29.02; // grid north, degrees east of true north
 const CARDINALS = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
 const LANDMARK_RANGE = 2500; // metres
 const LANDMARK_MIN = 60; // closer than this, the bearing swings with every step

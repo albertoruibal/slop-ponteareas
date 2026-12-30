@@ -1,8 +1,8 @@
-import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
+import { getLocationLabel, isTypingInField, ROADS, LANDMARKS as NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
 import { CAMERA_PRESETS } from './cameras.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
-import { NYCMapSystem } from './nyc-map.js';
+import { CityMapSystem } from './city-map.js';
 import { Compass, formatDistance } from './compass.js';
 
 // The interface over the city: a compass, the street and the speed while playing, everything else in one menu (map,
@@ -269,54 +269,66 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
     gamepadControls.reset();
     cameraSystem.resetForTeleport();
     selectCamera('chase', true);
-    mapSystem.waypoint = null;
+    mapSystem.waypoint = {
+      x: destination.x,
+      z: destination.z,
+      name: getLocationLabel(destination.x, destination.z)
+    };
     return destination;
   }
 
-  const mapSystem = new NYCMapSystem({ controllerManager, allBlocks, onSelect: selectPlace });
+  const mapSystem = new CityMapSystem({
+    controllerManager,
+    cameraSystem,
+    allBlocks,
+    onTeleport: teleportTo,
+    onToggle: (open) => {
+      if (open) controllerManager.resetInput();
+      touchControls.setEnabled(!open);
+      gamepadControls.setEnabled(!open);
+      const mapHint = document.getElementById('fullmap-hover-info');
+      if (open && touchControls.available && mapHint) {
+        mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
+      }
+    }
+  });
 
-  // Picks a point on the map as the destination: { x, z, landmark }, and `teleport`, the key of the preset arrival there
-  function selectPlace({ x, z, landmark = null, name = null, teleport = null }) {
-    if (landmark) teleport ??= Object.keys(TELEPORT_LANDMARKS).find((key) => TELEPORT_LANDMARKS[key] === landmark.id) || null;
-    mapSystem.waypoint = { x, z, name: name || (landmark ? landmark.short : getLocationLabel(x, z)), landmark, teleport };
-    showPlace();
-    byId('map-go').focus({ preventScroll: true });
+  teleportButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-teleport');
+      const loc = TELEPORT_LOCATIONS[key];
+      if (loc) teleportTo(loc.x, loc.z, loc.heading);
+      closeMenu();
+    });
+  });
+
+  const openMapBtn = document.getElementById('btn-open-map');
+  if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
+
+  // The destination's name, whereabouts and distance over the map
+  function showPlace() {
+    const place = mapSystem.waypoint;
+    const el = byId('map-place');
+    if (!el) return;
+    el.hidden = !place;
+    if (!place) return;
+    const here = controllerManager.getActiveEntity().position;
+    const label = getLocationLabel(place.x, place.z);
+    byId('map-place-name').textContent = place.name || label;
+    byId('map-place-detail').textContent = formatDistance(Math.hypot(place.x - here.x, place.z - here.z));
+    const goLabel = byId('map-go-label');
+    if (goLabel) goLabel.textContent = `${travelVerbs[controllerManager.activeMode]} there`;
   }
 
   function teleportToPlace() {
     const place = mapSystem.waypoint;
     if (!place) return;
-    // The presets arrive on a street facing the sight
-    const arrival = TELEPORT_LOCATIONS[place.teleport] || place;
-    teleportTo(arrival.x, arrival.z, arrival.heading);
+    teleportTo(place.x, place.z, place.heading ?? Math.PI);
     closeMenu();
   }
 
-  teleportButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-teleport');
-      const landmark = NYC_LANDMARKS.find((l) => l.id === TELEPORT_LANDMARKS[key]) || null;
-      const at = landmark || TELEPORT_LOCATIONS[key];
-      selectPlace({ x: at.x, z: at.z, landmark, name: landmark ? null : btn.textContent, teleport: key });
-      mapSystem.centerOn(at.x, at.z);
-    });
-  });
-
-  // The destination's name, whereabouts and distance over the map
-  function showPlace() {
-    const place = mapSystem.waypoint;
-    byId('map-place').hidden = !place;
-    if (!place) return;
-    const here = controllerManager.getActiveEntity().position;
-    const label = getLocationLabel(place.x, place.z);
-    const where = place.landmark ? place.landmark.district : label === place.name ? null : label;
-    byId('map-place-name').textContent = place.landmark ? place.landmark.name : place.name;
-    byId('map-place-detail').textContent = [where, formatDistance(Math.hypot(place.x - here.x, place.z - here.z))].filter(Boolean).join(', ');
-    byId('map-go-label').textContent = `${travelVerbs[controllerManager.activeMode]} there`;
-  }
-
-  byId('map-go').addEventListener('click', closeMenu);
-  byId('map-teleport').addEventListener('click', teleportToPlace);
+  byId('map-go')?.addEventListener('click', closeMenu);
+  byId('map-teleport')?.addEventListener('click', teleportToPlace);
 
   // ---- Options --------------------------------------------------------------------------------------------------
 
@@ -363,7 +375,7 @@ function createInterface({ controllerManager, cameraSystem, lightingSystem, colo
   // ---- Shortcuts while playing ------------------------------------------------------------------------------------
 
   const modeKeys = { Digit1: 'person', Digit2: 'car', Digit3: 'cyclist', Digit4: 'helicopter' };
-  const cameraKeys = { Digit5: 'chase', Digit6: 'action', Digit7: 'pov', Digit8: 'fifthAve', Digit9: 'timesSquare', Digit0: 'chryslerGCT' };
+  const cameraKeys = { Digit5: 'chase', Digit6: 'action', Digit7: 'pov', Digit8: 'prazaMaior', Digit9: 'sanMiguel', Digit0: 'concello' };
   window.addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTypingInField(e)) return;
     if (modeKeys[e.code]) selectMode(modeKeys[e.code]);

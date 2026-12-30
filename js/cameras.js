@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { bryantParkLawn } from './landmarks.js';
+import { terrainHeightAt } from './city-config.js';
 
 // Chase, action, cockpit, fixed-location and aerial cameras, with mouse/touch orbit and zoom.
 
@@ -7,13 +7,12 @@ const CAMERA_PRESETS = [
   { id: 'chase',       name: '3rd-Person Chase',         category: 'follow', fov: 56 },
   { id: 'action',      name: 'Low-Angle Action',         category: 'follow', fov: 60 },
   { id: 'pov',         name: 'First-Person / Cockpit',   category: 'follow', fov: 68 },
-  { id: 'centralPark', name: 'Central Park Oasis',       category: 'scenic', fov: 52 },
-  { id: 'fifthAve',    name: '5th Ave & Empire State',   category: 'scenic', fov: 48 },
-  { id: 'timesSquare', name: 'Times Square Crossroads',  category: 'scenic', fov: 58 },
-  { id: 'chryslerGCT', name: '42nd St · Chrysler & GCT', category: 'scenic', fov: 50 },
-  { id: 'observatory', name: 'Empire State 86th Deck',   category: 'scenic', fov: 52 },
-  { id: 'bryantPark',  name: 'Bryant Park & NYPL',       category: 'scenic', fov: 52 },
-  { id: 'waterfront',  name: 'East River & Skyline',     category: 'scenic', fov: 46 },
+  { id: 'prazaMaior',  name: 'Praza Maior & Concello',   category: 'scenic', fov: 52 },
+  { id: 'sanMiguel',   name: 'Igrexa de San Miguel',     category: 'scenic', fov: 50 },
+  { id: 'concello',    name: 'Concello de Ponteareas',   category: 'scenic', fov: 50 },
+  { id: 'rioTea',      name: 'Río Tea',                  category: 'scenic', fov: 52 },
+  { id: 'remedios',    name: 'A Ponte dos Remedios',     category: 'scenic', fov: 46 },
+  { id: 'observatory', name: 'Ponteareas Aerial',        category: 'scenic', fov: 52 },
   { id: 'drone',       name: 'Auto-Director Aerial',     category: 'scenic', fov: 50 }
 ];
 
@@ -31,7 +30,7 @@ class CameraSystem {
       56,
       window.innerWidth / window.innerHeight,
       0.35,
-      60000 // at 1:1 the boroughs & harbor run out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
+      60000 // at 1:1 the surrounding land runs out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
     );
 
     this.activePresetId = 'chase';
@@ -205,7 +204,7 @@ class CameraSystem {
 
         desiredPos.set(
           entity.position.x - Math.sin(totalYaw) * horizDist,
-          Math.max(0.65, entity.position.y + height),
+          Math.max(terrainHeightAt(entity.position.x, entity.position.z) + 0.65, entity.position.y + height),
           entity.position.z - Math.cos(totalYaw) * horizDist
         );
 
@@ -227,7 +226,7 @@ class CameraSystem {
 
         desiredPos.set(
           entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset,
-          Math.max(0.55, lowY),
+          Math.max(terrainHeightAt(entity.position.x, entity.position.z) + 0.55, lowY),
           entity.position.z - Math.cos(entity.heading) * backDist - Math.sin(entity.heading) * sideOffset
         );
         desiredLook.set(
@@ -265,74 +264,62 @@ class CameraSystem {
         break;
       }
 
-      case 'centralPark': {
-        // Above the southern canopy, looking across The Pond toward the park and skyline.
-        const sway = Math.sin(elapsed * 0.22) * 3.5;
-        desiredPos.set(-70.0 + sway, 26.0, -1425.0);
-        desiredLook.set(-250.0, 6.5, -1690.0);
+      case 'prazaMaior': {
+        // Across Praza Maior toward the Igrexa de San Miguel and Concello.
+        const sway = Math.sin(elapsed * 0.22) * 2.0;
+        desiredPos.set(-150.0 + sway, terrainHeightAt(-150.0, -210.0) + 16.0, -210.0);
+        desiredLook.set(18.0, terrainHeightAt(18.0, 37.0) + 8.0, 37.0);
         break;
       }
 
-      case 'fifthAve': {
-        // 5th Avenue & 42nd St looking South down the 5th Ave canyon toward the Empire State Building
-        const sway = Math.sin(elapsed * 0.25) * 1.8;
-        desiredPos.set(0.0 + sway, 6.5, -20.0);
-        desiredLook.set(-60.0, 150.0, 686.0);
+      case 'sanMiguel': {
+        // Praza Enrique Rodríguez Troncoso looking north at the Igrexa de San Miguel.
+        const sway = Math.sin(elapsed * 0.25) * 1.2;
+        desiredPos.set(17.4 + sway, terrainHeightAt(17.4, 68.0) + 10.0, 68.0);
+        desiredLook.set(18.25, terrainHeightAt(18.25, 37.25) + 9.0, 37.25);
         break;
       }
 
-      case 'timesSquare': {
-        // Times Square & Broadway looking across Duffy Square red steps and One Times Square billboards
-        const sway = Math.sin(elapsed * 0.3) * 3.0;
-        desiredPos.set(-603.0 + sway, 5.5, -290.0);
-        desiredLook.set(-566.0, 40.0, -40.0);
+      case 'concello': {
+        // Rúa de Concha Brey looking at the Concello de Ponteareas.
+        const sway = Math.cos(elapsed * 0.22) * 1.5;
+        desiredPos.set(153.4 + sway, terrainHeightAt(153.4, 122.0) + 9.0, 122.0);
+        desiredLook.set(159.5, terrainHeightAt(159.5, 85.25) + 5.0, 85.25);
         break;
       }
 
-      case 'chryslerGCT': {
-        // Park Ave & 42nd St intersection looking straight at Grand Central, MetLife, and Chrysler Building Crown
-        const sway = Math.cos(elapsed * 0.22) * 2.5;
-        desiredPos.set(300.0 + sway, 9.5, 95.0);
-        desiredLook.set(470.0, 120.0, -50.0);
+      case 'rioTea': {
+        // Along the Río Tea corridor west of the town centre.
+        const drift = Math.sin(elapsed * 0.16) * 8.0;
+        desiredPos.set(-420.0, terrainHeightAt(-420.0, -500.0) + 20.0, -500.0 + drift);
+        desiredLook.set(-620.0, terrainHeightAt(-620.0, -780.0), -780.0);
+        break;
+      }
+
+      case 'remedios': {
+        // Low three-quarter view of the stone arches from downstream, drifting gently over the river surface.
+        const drift = Math.sin(elapsed * 0.21) * 3.0;
+        desiredPos.set(-468.0 + drift, terrainHeightAt(-495.9, -303.8) + 7.0, -334.0 - drift);
+        desiredLook.set(-495.9, terrainHeightAt(-495.9, -303.8) + 3.6, -303.8);
         break;
       }
 
       case 'observatory': {
-        // Empire State Building 86th Floor Deck looking North-East across Midtown skyline
-        const pan = Math.sin(elapsed * 0.18) * 80.0;
-        desiredPos.set(-58.0, 322.0, 660.0);
-        desiredLook.set(420.0 + pan, 150.0, -200.0);
-        break;
-      }
-
-      case 'bryantPark': {
-        // Inside Bryant Park Great Lawn looking East toward NYPL portico, One Vanderbilt & Chrysler Building
-        const sway = Math.sin(elapsed * 0.25) * 1.5;
-        const lawn = bryantParkLawn || { minX: -260, maxX: -150, minZ: 40, maxZ: 120, top: 1.3 };
-        const lz = (lawn.minZ + lawn.maxZ) * 0.5;
-        desiredPos.set(lawn.minX + 18.0, lawn.top + 1.7, lz + sway);
-        desiredLook.set(lawn.maxX + 260.0, 70.0, lz - 60.0);
-        break;
-      }
-
-      case 'waterfront': {
-        // Over the shimmering East River looking across the FDR Drive, Queensboro Bridge & Midtown Skyline
-        const drift = Math.sin(elapsed * 0.15) * 40.0;
-        desiredPos.set(1640.0, 60.0, 60.0 + drift);
-        desiredLook.set(150.0, 150.0, -150.0);
+        // Aerial view over Ponteareas and the Río Tea valley.
+        const pan = Math.sin(elapsed * 0.18) * 60.0;
+        desiredPos.set(0.0, terrainHeightAt(0.0, 240.0) + 160.0, 240.0);
+        desiredLook.set(0.0 + pan, terrainHeightAt(0.0, -80.0) + 20.0, -80.0);
         break;
       }
 
       case 'drone': {
         const angle = elapsed * 0.07 + 0.65;
-        const radius = 720.0 + Math.sin(elapsed * 0.23) * 140.0;
-        const alt = 330.0 + Math.cos(elapsed * 0.19) * 90.0;
-        desiredPos.set(
-          Math.cos(angle) * radius + 60.0,
-          alt,
-          Math.sin(angle) * radius + 250.0
-        );
-        desiredLook.set(60.0, 160.0, 250.0);
+        const radius = 620.0 + Math.sin(elapsed * 0.23) * 120.0;
+        const alt = 260.0 + Math.cos(elapsed * 0.19) * 70.0;
+        const dx = Math.cos(angle) * radius - 20.0;
+        const dz = Math.sin(angle) * radius - 50.0;
+        desiredPos.set(dx, terrainHeightAt(dx, dz) + alt, dz);
+        desiredLook.set(-20.0, terrainHeightAt(-20.0, -50.0) + 30.0, -50.0);
         break;
       }
     }
@@ -361,7 +348,7 @@ class CameraSystem {
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
-      this.currentPos.y = Math.max(0.55, this.currentPos.y);
+      this.currentPos.y = Math.max(terrainHeightAt(this.currentPos.x, this.currentPos.z) + 0.55, this.currentPos.y);
     } else {
       this.followEntity = null;
       const k = 1 - Math.exp(-dt * 8.5);

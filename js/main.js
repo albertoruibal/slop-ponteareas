@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
+import { terrainHeightAt } from './city-config.js';
 import { buildCityGrid } from './city-grid.js';
 import { buildBoroughs } from './boroughs.js';
 import { buildLandmarks } from './landmarks.js';
@@ -49,7 +50,7 @@ async function initApp() {
   if (!renderer.backend.isWebGPUBackend) {
     renderer.dispose();
     renderer.domElement.remove();
-    loading.fail('Slop New York needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.');
+    loading.fail('Slop Ponteareas needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.');
     return;
   }
   loading.mark('renderer');
@@ -92,7 +93,11 @@ async function initApp() {
   const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
     ...cityGrid.footprints,
     ...streetDetails.footprints,
-    ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
+    ...allColliders.filter((c) => {
+      if (c.obb) return false;
+      const ground = terrainHeightAt((c.minX + c.maxX) * 0.5, (c.minZ + c.maxZ) * 0.5);
+      return (c.minY ?? ground) - ground < 3.5;
+    })
   ], streetDetails.signalIntersections);
   loading.mark('traffic');
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes, trafficSystem.crunch);
@@ -102,7 +107,7 @@ async function initApp() {
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   await loading.show('Preparing player, vehicles and controls...', 'controllers');
-  const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  const controllerManager = new ThirdPersonControllerManager(scene, allColliders, trafficSystem.network);
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
   trafficSystem.setWorld({
     ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
@@ -111,8 +116,8 @@ async function initApp() {
   });
   // Reuse teleport placement so saved players return at rest, close to their last positions.
   try {
-    const saved = JSON.parse(localStorage.getItem('nyc-player-state'));
-    if (saved?.version === 1) {
+    const saved = JSON.parse(localStorage.getItem('ponteareas-player-state'));
+    if (saved?.version === 2) {
       for (const mode of Object.keys(controllerManager.entities)) {
         const p = saved.entities?.[mode];
         if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
@@ -128,7 +133,7 @@ async function initApp() {
       const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
         x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading
       }]));
-      localStorage.setItem('nyc-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
+      localStorage.setItem('ponteareas-player-state', JSON.stringify({ version: 2, activeMode: controllerManager.activeMode, entities }));
     } catch { /* Storage may be disabled or full. */ }
   }
 
@@ -145,7 +150,7 @@ async function initApp() {
   // Island-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await loading.show('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs', 'RoadMarkings']
+  const cullingRoots = ['PonteareasCityGrid', 'PonteareasCityBlocks', 'PonteareasStreetDetails', 'PonteareasLandmarks', 'Boroughs', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   const occludable = setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
@@ -158,9 +163,8 @@ async function initApp() {
     highwayTraffic.group,
     scene.getObjectByName('StoreClusteredLights'),
     scene.getObjectByName('StreetClusteredLights'),
-    ...Object.values(controllerManager.entities).map((entity) => entity.mesh),
-    controllerManager.entities.cyclist.helmet
-  ];
+    ...Object.values(controllerManager.entities).map((entity) => entity.mesh)
+  ].filter(Boolean);
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;
   loading.mark('culling');
