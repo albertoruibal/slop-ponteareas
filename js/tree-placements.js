@@ -1,4 +1,4 @@
-import { blockAt } from './city-config.js';
+import { BLOCKS, blockAt, terrainHeightAt } from './city-config.js';
 import { hashPos } from './random.js';
 
 // Fit surveyed street trees to the modeled curbs, preserving nearby park and plaza trees.
@@ -23,6 +23,22 @@ function placeStreetTrees(points, existingSites, isClear) {
   };
 
   const sites = [];
+  // Street trees pick Galician town trees: castiñeiro (0), carballo (5), ameneiro (2) and bidueiro (1).
+  const streetSpecies = (h) => (h < 0.4 ? 0 : h < 0.7 ? 5 : h < 0.88 ? 2 : 1);
+  // Phase 2 has no street blocks yet: keep the surveyed OSM trees at their measured positions.
+  if (BLOCKS && BLOCKS.length === 0) {
+    for (let i = 0; i < points.length; i += 2) {
+      const x = points[i], z = points[i + 1];
+      if (!isClear(x, z) || occupied(x, z)) continue;
+      const r = hashPos(x, 6.1, z), species = hashPos(x, 4.4, z);
+      const site = { x, y: terrainHeightAt(x, z) + 0.22, z, scale: 0.6 + r * 0.2,
+        species: streetSpecies(species),
+        yaw: 0, sx: 0.82, tier: 1, pitRot: 0, grate: true, pitS: 1 };
+      sites.push(site);
+      insert(site);
+    }
+    return sites;
+  }
   for (let i = 0; i < points.length; i += 2) {
     const sourceX = points[i], sourceZ = points[i + 1];
     const originalBlock = blockAt(sourceX, sourceZ);
@@ -70,8 +86,8 @@ function placeStreetTrees(points, existingSites, isClear) {
 
     const r = hashPos(x, 6.1, z), species = hashPos(x, 4.4, z);
     const yaw = Math.atan2(edge.dx, edge.dz);
-    const site = { x, y: 0.22, z, scale: narrow ? 0.54 + r * 0.1 : 0.6 + r * 0.2,
-      species: narrow ? 1 : species < 0.4 ? 0 : species < 0.75 ? 1 : 2,
+    const site = { x, y: terrainHeightAt(x, z) + 0.22, z, scale: narrow ? 0.54 + r * 0.1 : 0.6 + r * 0.2,
+      species: narrow ? 2 : streetSpecies(species),
       yaw, sx: 0.82, tier: crossStreet ? 2 : 1, pitRot: yaw, grate: !crossStreet, pitS };
     sites.push(site);
     insert(site);

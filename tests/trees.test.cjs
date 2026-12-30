@@ -480,7 +480,7 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     return out;
   };
 
-  assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), 'initial Midtown warmup view matches oracle');
+  assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), 'initial warmup view matches oracle');
 
   // Exercise micro-steps (<4m), street walks across hysteresis bands, altitude climbs (y<40 <-> y>=40), and teleports
   const trajectory = [
@@ -497,7 +497,7 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     new Vector3(-750, 2.5, 4200), // teleport to Financial District
     new Vector3(-4000, 120.0, 14000), // far over Upper Bay: all cells hidden (uniformLod = 255)
     new Vector3(-4020, 120.0, 14020), // move while all cells hidden: 100% O(cells) fast-skip
-    new Vector3(0, 12.0, -2400) // teleport back into Central Park
+    new Vector3(0, 12.0, -2400) // teleport back to the park
   ];
   for (let step = 0; step < 30; step++) {
     trajectory.push(new Vector3(Math.sin(step * 0.4) * 350, step % 9 === 0 ? 65 : 3.5, -2400 + step * 85));

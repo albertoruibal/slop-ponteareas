@@ -20,7 +20,7 @@ function contains(b, x, z) {
 }
 function setup(blocks) {
   const blockAt = (x, z) => blocks.find(b => contains(b, x, z)) || null;
-  return loadModule(source, { imports: { './city-config.js': { blockAt }, './random.js': random } }).placeStreetTrees;
+  return loadModule(source, { imports: { './city-config.js': { blockAt, terrainHeightAt: () => 0 }, './random.js': random } }).placeStreetTrees;
 }
 const clear = () => true;
 
@@ -93,5 +93,5 @@ test('placement and generated appearance are deterministic without changing inpu
   assert.deepEqual(points, original);
   assert.equal(sites[0].tier, 1);
   assert.equal(sites[2].tier, 2);
-  for (const site of sites) assert.ok(site.scale >= 0.6 && site.scale <= 0.8 && site.species >= 0 && site.species <= 2);
+  assert.ok(sites.every((site) => site.scale >= 0.6 && site.scale <= 0.8 && site.species >= 0 && site.species <= 5 && site.species !== 3 && site.species !== 4), 'street trees are Galician broadleaves');
 });

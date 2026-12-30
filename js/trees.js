@@ -20,9 +20,10 @@ const smooth = (e0, e1, x) => {
 
 // =====================================================================================================================
 // 1. LEAF ATLAS: 2x2 tiles of leaf sprays drawn in metres and fitted to their tile (tileMeters = the card's world size)
-//    0 & 3 London plane · 1 honey locust · 2 American elm
+//    0 carballo (English oak) · 1 piñeiro (maritime pine needles) · 2 broadleaf spray shared by ameneiro, bidueiro,
+//    castiñeiro & eucalipto · 3 dense far-canopy clump (whole-crown cards of the far level).
 //    Texels: r = leaf brightness, g = per-leaf hue jitter, b = twig / stalk mask, a = coverage
-//    A second texture has how each half of a leaf's blade tilts: rg = the lean of its normal along the card's right & up
+//    A second texture keeps the lean of each half of a leaf's blade: rg = its normal along the card's right & up
 // =====================================================================================================================
 const ATLAS_SIZE = 1024;
 const TILE = ATLAS_SIZE / 2;
@@ -56,94 +57,93 @@ function buildSprays(rng) {
 
   const sprays = [];
 
-  // London plane: twigs fanning out, big lobed leaves on long stalks, alternating along them. The leaves of a spray
-  // overlap, those underneath in the shade of the others (`layer`, 0 at the back .. 1 in front).
-  const plane = () => {
-    const twigs = [];
-    const leaves = [];
-    const n = 5;
-    for (let i = 0; i < n; i++) {
-      const f = (i + 0.5) / n - 0.5;
-      const pts = twig(f * 0.05, 0, f * 1.25 + R(-0.1, 0.1), R(0.66, 0.8) * (1 - Math.abs(f) * 0.4), f * 0.3);
-      twigs.push({ type: 'twig', pts, w0: 0.011, w1: 0.004 });
-      let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.08, 0.14); t < 0.97; t += R(0.07, 0.1)) {
-        const { p, a } = at(pts, t);
-        side = -side;
-        const la = a + side * R(0.5, 1.15);
-        const len = R(0.115, 0.175) * (1 - t * 0.2);
-        const stalk = len * R(0.3, 0.5);
-        const q = [p[0] + Math.sin(la) * stalk, p[1] + Math.cos(la) * stalk];
-        const layer = rng();
-        leaves.push({ type: 'stalk', a: p, b: q, w: 0.0035, layer });
-        leaves.push({ type: 'lobed', p: q, a: la + R(-0.35, 0.35), len, wid: R(0.75, 1), t, layer });
-      }
-      const tip = at(pts, 1);
-      leaves.push({ type: 'lobed', p: tip.p, a: tip.a + R(-0.2, 0.2), len: R(0.09, 0.13), wid: 0.95, t: 1, layer: 1 });
-    }
-    return [...twigs, ...leaves.sort((a, b) => a.layer - b.layer)];
-  };
-  sprays.push(plane());
-
-  // Honey locust: slender twigs bearing feathery compound fronds of tiny paired leaflets (lacy, light-dappled)
+  // 0. Carballo (English oak): gnarled twigs fanning out, broad lobed leaves on short stalks along them
   {
     const prims = [];
     const n = 5;
     for (let i = 0; i < n; i++) {
       const f = (i + 0.5) / n - 0.5;
-      const pts = twig(0, 0, f * 1.1 + R(-0.1, 0.1), R(0.56, 0.68) * (1 - Math.abs(f) * 0.3), f * 0.3);
-      prims.push({ type: 'twig', pts, w0: 0.009, w1: 0.004 });
+      const pts = twig(f * 0.08, 0, f * 1.55 + R(-0.1, 0.1), R(0.62, 0.8) * (1 - Math.abs(f) * 0.32), f * 0.6);
+      prims.push({ type: 'twig', pts, w0: 0.016, w1: 0.006 });
       let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.06, 0.12); t <= 1.0; t += R(0.09, 0.125)) {
-        const { p, a } = at(pts, Math.min(t, 1));
+      for (let t = R(0.18, 0.26); t < 0.97; t += R(0.15, 0.19)) {
+        const { p, a } = at(pts, t);
         side = -side;
-        const fa = a + side * R(0.35, 0.9);
-        const rachis = twig(p[0], p[1], fa, R(0.2, 0.3), side * R(-0.3, 0.2), 8);
-        const layer = rng();
-        prims.push({ type: 'stalk', pts: rachis, w: 0.003, layer });
-        for (let s = 0.1; s < 0.98; s += 0.075) {
-          const r = at(rachis, s);
-          for (const sd of [-1, 1]) {
-            prims.push({ type: 'oval', p: r.p, a: r.a + sd * R(0.95, 1.35), len: R(0.04, 0.054), wid: 0.46, t: Math.min(1, t + s * 0.3), layer });
-          }
+        const la = a + side * R(0.55, 1.05);
+        const len = R(0.17, 0.23) * (1 - t * 0.25);
+        const stalk = len * 0.32;
+        const q = [p[0] + Math.sin(la) * stalk, p[1] + Math.cos(la) * stalk];
+        prims.push({ type: 'stalk', a: p, b: q, w: 0.006 });
+        prims.push({ type: 'lobed', p: q, a: la + R(-0.25, 0.25), len, t });
+      }
+      const tip = at(pts, 1);
+      prims.push({ type: 'lobed', p: tip.p, a: tip.a + R(-0.2, 0.2), len: R(0.15, 0.19), t: 1 });
+    }
+    sprays.push(prims);
+  }
+
+  // 1. Piñeiro (maritime / radiata pine): rising twigs carrying stiff paired needles in dense tufts
+  {
+    const prims = [];
+    const n = 4;
+    for (let i = 0; i < n; i++) {
+      const f = (i + 0.5) / n - 0.5;
+      const pts = twig(f * 0.06, 0, f * 1.25 + R(-0.1, 0.1), R(0.56, 0.68), f * 0.42);
+      prims.push({ type: 'twig', pts, w0: 0.015, w1: 0.006 });
+      for (let t = R(0.16, 0.24); t <= 1.0; t += R(0.04, 0.055)) {
+        const { p, a } = at(pts, Math.min(t, 1));
+        const side = rng() < 0.5 ? 1 : -1;
+        for (let k = 0; k < 5; k++) {
+          prims.push({ type: 'needle', p, a: a + side * R(0.55, 1.05) + R(-0.25, 0.25), len: R(0.11, 0.17) * (1 - t * 0.18), w: 0.0045, t: Math.min(1, t + 0.1) });
         }
-        const end = at(rachis, 1);
-        prims.push({ type: 'oval', p: end.p, a: end.a, len: 0.036, wid: 0.4, t: 1, layer });
+        for (let k = 0; k < 3; k++) {
+          prims.push({ type: 'needle', p, a: a - side * R(0.5, 0.95) + R(-0.2, 0.2), len: R(0.08, 0.13), w: 0.0042, t });
+        }
+      }
+      const tip = at(pts, 1);
+      for (let k = 0; k < 4; k++) {
+        prims.push({ type: 'needle', p: tip.p, a: tip.a + R(-0.7, 0.7), len: R(0.11, 0.15), w: 0.0045, t: 1 });
       }
     }
     sprays.push(prims);
   }
 
-  // American elm: zigzag twigs, drooping a little, with two ranks of oval, pointed, lopsided leaves
+  // 2. Broadleaf spray (ameneiro, bidueiro, castiñeiro & eucalipto): zigzag twigs, drooping a little, with two ranks
+  //    of oval, pointed, lopsided leaves
   {
-    const twigs = [];
-    const leaves = [];
-    const n = 6;
+    const prims = [];
+    const n = 5;
     for (let i = 0; i < n; i++) {
       const f = (i + 0.5) / n - 0.5;
-      const pts = twig(f * 0.06, 0, f * 1.5 + R(-0.1, 0.1), R(0.5, 0.76) * (1 - Math.abs(f) * 0.4), f * 0.4, 14);
-      twigs.push({ type: 'twig', pts, w0: 0.009, w1: 0.003 });
+      const pts = twig(f * 0.06, 0, f * 1.6 + R(-0.1, 0.1), R(0.5, 0.66) * (1 - Math.abs(f) * 0.25), f * 0.9, 14);
+      prims.push({ type: 'twig', pts, w0: 0.012, w1: 0.004 });
       let side = rng() < 0.5 ? 1 : -1;
-      for (let t = R(0.05, 0.08); t < 0.97; t += R(0.058, 0.08)) {
+      for (let t = R(0.1, 0.16); t < 0.97; t += R(0.085, 0.11)) {
         const { p, a } = at(pts, t);
         side = -side;
-        leaves.push({ type: 'oval', p, a: a + side * R(0.55, 1.15), len: R(0.115, 0.155) * (1 - t * 0.2), wid: 0.62, skew: side * 0.12, t, layer: rng() });
+        prims.push({ type: 'oval', p, a: a + side * R(0.6, 1.0), len: R(0.1, 0.13) * (1 - t * 0.2), wid: 0.5, skew: side * 0.12, t });
       }
       const tip = at(pts, 1);
-      leaves.push({ type: 'oval', p: tip.p, a: tip.a, len: 0.08, wid: 0.5, t: 1, layer: 1 });
+      prims.push({ type: 'oval', p: tip.p, a: tip.a, len: 0.09, wid: 0.48, t: 1 });
     }
-    sprays.push([...twigs, ...leaves.sort((a, b) => a.layer - b.layer)]);
+    sprays.push(prims);
   }
 
-  sprays.push(plane());
+  // 3. Far-canopy clump: a ragged, roundish mass of leaves (one card stands for a whole section of a distant crown)
+  {
+    const prims = [];
+    const lobes = Array.from({ length: 7 }, () => ({ a: R(0, Math.PI * 2), r: R(0.75, 1.0), w: R(0.5, 0.9) }));
+    const edge = (ang) => 1.25 * lobes.reduce((m, l) => Math.max(m, l.r * Math.cos(Math.min(Math.PI / 2, Math.abs(((ang - l.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI) / l.w))), 0.6);
+    for (let k = 0; k < 520; k++) {
+      const ang = R(0, Math.PI * 2);
+      const rr = Math.sqrt(rng()) * edge(ang);
+      const p = [Math.cos(ang) * rr, 1.3 + Math.sin(ang) * rr];
+      prims.push({ type: 'oval', p, a: R(-Math.PI, Math.PI), len: R(0.16, 0.22), wid: 0.55, t: Math.min(1, Math.max(0, (p[1] - 0.2) / 2.2)) });
+    }
+    sprays.push(prims);
+  }
   return sprays;
 }
-
-// Half of a London plane leaf's outline, from the stalk to the tip: along the leaf, and out from its midrib
-const LOBED_HALF = [
-  [0.02, 0.1], [-0.05, 0.2], [0.04, 0.27], [0.08, 0.42], [0.19, 0.38], [0.27, 0.36], [0.36, 0.47], [0.44, 0.48], [0.62, 0.62],
-  [0.6, 0.45], [0.63, 0.36], [0.53, 0.27], [0.5, 0.2], [0.63, 0.2], [0.7, 0.27], [0.76, 0.17], [0.86, 0.12]
-];
 
 // Bounding box of a spray (metres), with leaves treated as discs round their centre
 function sprayBounds(prims) {
@@ -162,6 +162,9 @@ function sprayBounds(prims) {
     else if (q.type === 'stalk') {
       add(q.a[0], q.a[1]);
       add(q.b[0], q.b[1]);
+    } else if (q.type === 'needle') {
+      add(q.p[0], q.p[1]);
+      add(q.p[0] + Math.sin(q.a) * q.len, q.p[1] + Math.cos(q.a) * q.len);
     } else {
       add(q.p[0] + Math.sin(q.a) * q.len * 0.5, q.p[1] + Math.cos(q.a) * q.len * 0.5, q.len * 0.62);
     }
@@ -220,22 +223,9 @@ function createLeafAtlas() {
       c.bezierCurveTo(...f(0.05, 0.6 + skew), ...f(0.6, 0.62), ...f(1, 0));
       c.closePath();
     };
-    const lobedPath = (c, f) => {
-      c.moveTo(...f(0, 0));
-      for (const [u, v] of LOBED_HALF) c.lineTo(...f(u, v));
-      c.lineTo(...f(1, 0));
-      for (let i = LOBED_HALF.length - 1; i >= 0; i--) c.lineTo(...f(LOBED_HALF[i][0], -LOBED_HALF[i][1]));
-      c.closePath();
-    };
-    const lobedHalf = (c, f) => {
-      c.moveTo(...f(0, 0));
-      for (const [u, v] of LOBED_HALF) c.lineTo(...f(u, v));
-      c.lineTo(...f(1, 0));
-      c.closePath();
-    };
     // Same path on every canvas: data colour, white coverage & the lean of the normal
-    const fill = (path, rgb, lean) => {
-      for (const [c, style] of [[col, rgb], [cov, '#fff'], [tilt, lean]]) {
+    const fill = (path, rgb) => {
+      for (const [c, style] of [[col, rgb], [cov, '#fff'], [tilt, 'rgb(128, 128, 0)']]) {
         c.beginPath();
         path(c);
         c.fillStyle = style;
@@ -255,43 +245,43 @@ function createLeafAtlas() {
         }
       }
     };
-    const rgb = (r, g, bl = 0) => `rgb(${Math.min(255, Math.round(r))}, ${Math.round(g)}, ${bl})`;
-    const leanStyle = (x, y) => rgb(128 + 127 * Math.max(-1, Math.min(1, x)), 128 + 127 * Math.max(-1, Math.min(1, y)));
-
-    // A blade: folded along its midrib, each half leaning its own way, with a paler midrib and veins
-    const leaf = (q, whole, half, veins) => {
-      // in the shade of the leaves in front, brighter towards the sunlit outer end of the spray
-      const r = 255 * R(0.62, 0.86) * (0.5 + 0.5 * q.layer) * (0.82 + 0.18 * q.t);
-      const g = 255 * rng();
-      const f = frame(q.p, q.a, q.len, q.len * q.wid);
-      const lean = [R(-0.6, 0.6), R(-0.6, 0.6)];
-      const fold = R(0.15, 0.4);
-      const across = [Math.cos(q.a) * fold, -Math.sin(q.a) * fold];
-      fill((c) => whole(c, f), rgb(r, g), leanStyle(lean[0] + across[0], lean[1] + across[1]));
-      if (q.len * s < 9) return;
-      for (const [c, style] of [[col, rgb(r * 0.9, g)], [tilt, leanStyle(lean[0] - across[0], lean[1] - across[1])]]) {
-        c.beginPath();
-        half(c, f);
-        c.fillStyle = style;
-        c.fill();
-      }
-      col.strokeStyle = rgb(r * 1.18, g, 20);
-      for (const [w, ...line] of veins) {
-        col.beginPath();
-        col.moveTo(...f(line[0], line[1]));
-        col.lineTo(...f(line[2], line[3]));
-        col.lineWidth = Math.max(0.5, w * q.len * s);
-        col.stroke();
-      }
+    const leafRGB = (t) => {
+      // brighter towards the sunlit outer end of the spray, a few darker or older leaves
+      const r = Math.min(255, Math.round(255 * R(0.6, 0.9) * (0.8 + 0.2 * t)));
+      return [r, Math.round(255 * rng())];
     };
-    const ovalVeins = [[0.03, 0, 0, 0.92, 0]];
-    const lobedVeins = [[0.028, 0, 0, 0.92, 0], [0.02, 0.06, 0, 0.55, 0.5], [0.02, 0.06, 0, 0.55, -0.5], [0.014, 0.04, 0, 0.1, 0.34], [0.014, 0.04, 0, 0.1, -0.34]];
+    const rgb = (r, g, bl = 0) => `rgb(${r}, ${g}, ${bl})`;
 
     for (const q of prims) {
       if (q.type === 'twig') stroke(q.pts, q.w0, q.w1, rgb(110, 128, 255));
-      else if (q.type === 'stalk') stroke(q.pts || [q.a, q.b], q.w, q.w * 0.7, rgb(150, 140, 90));
-      else if (q.type === 'oval') leaf(q, (c, f) => ovalPath(c, f, q.skew || 0), (c, f) => halfPath(c, f, q.skew || 0), ovalVeins);
-      else if (q.type === 'lobed') leaf(q, lobedPath, lobedHalf, lobedVeins);
+      else if (q.type === 'stalk') stroke(q.pts || [q.a, q.b], q.w, q.w * 0.7, rgb(120, 128, 150));
+      else if (q.type === 'needle') {
+        const [r, g] = leafRGB(q.t);
+        stroke([q.p, [q.p[0] + Math.sin(q.a) * q.len, q.p[1] + Math.cos(q.a) * q.len]], q.w, q.w * 0.8, rgb(r, g));
+      } else if (q.type === 'oval') {
+        const [r, g] = leafRGB(q.t);
+        const f = frame(q.p, q.a, q.len, q.len * q.wid);
+        fill((c) => ovalPath(c, f, q.skew || 0), rgb(r, g));
+        if (q.len * s > 9) {
+          // one half of the blade a little darker (folded along the midrib) and the midrib itself
+          col.beginPath();
+          halfPath(col, f, q.skew || 0);
+          col.fillStyle = rgb(Math.round(r * 0.84), g);
+          col.fill();
+        }
+      } else if (q.type === 'lobed') {
+        // Carballo leaf: five rounded lobes radiating from the blade centre (main, two side & two small basal)
+        const [r, g] = leafRGB(q.t);
+        const L = q.len;
+        const cP = [q.p[0] + Math.sin(q.a) * L * 0.22, q.p[1] + Math.cos(q.a) * L * 0.22];
+        const lobes = [[0, 0.72, 0.52], [0.8, 0.58, 0.5], [-0.8, 0.58, 0.5], [1.56, 0.34, 0.48], [-1.56, 0.34, 0.48]];
+        lobes.forEach(([da, ll, ww], li) => {
+          const f = frame(cP, q.a + da + R(-0.08, 0.08), L * ll, L * ll * ww);
+          const shade = li === 0 ? 1 : (da > 0 ? 0.88 : 0.95);
+          fill((c) => ovalPath(c, f), rgb(Math.round(r * shade), g));
+        });
+        fill((c) => c.arc(X(cP), Y(cP), L * 0.24 * s, 0, Math.PI * 2), rgb(Math.round(r * 0.96), g));
+      }
     }
   });
 
@@ -426,32 +416,59 @@ function coverageMips(level0, size, tiles, cutoff = 128) {
 //    Scale 1 is a mature park tree; street trees are planted smaller.
 // =====================================================================================================================
 const SPECIES = [
-  { // 0: London plane: tall clear trunk and leader with heavy ascending limbs, a broad rounded crown of big leaves
-    name: 'plane', tiles: [0, 3],
-    trunk: { r: 0.36, top: 8.6, lean: 0.04, segs: 8 },
-    limbs: { n: 9, y: [3.3, 8.1], tilt: [1.12, 0.3], len: [4.7, 2.5], r: 0.55, up: 0.07, out: 0, droop: 0, jitter: 0.12, segs: 6 },
-    branches: { n: 6, t: [0.25, 0.98], angle: [0.5, 0.95], len: [0.6, 0.36], up: 0.06, out: 0.02, droop: 0, jitter: 0.14, segs: 4 },
-    twigs: { n: 4, t: [0.25, 1.0], angle: [0.6, 1.1], len: [1.05, 0.6], up: 0.02, out: 0, droop: 0.06, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.2, 1.6], droop: 0.12 },
-    tints: [0x4b6630, 0x587237, 0x405a2a]
+  { // 0: Castiñeiro (sweet chestnut): stout trunk, heavy ascending limbs and a broad dense crown of long toothed leaves
+    name: 'chestnut', tiles: [2],
+    trunk: { r: 0.34, top: 6.6, lean: 0.05, segs: 8 },
+    limbs: { n: 6, y: [3.0, 6.2], tilt: [1.1, 0.42], len: [5.2, 3.2], r: 0.66, up: 0.03, out: 0.02, droop: 0.01, jitter: 0.1, segs: 6 },
+    branches: { n: 5, t: [0.3, 1.0], angle: [0.55, 0.98], len: [0.6, 0.4], up: 0.03, out: 0.02, droop: 0.03, jitter: 0.11, segs: 4 },
+    twigs: { n: 3, t: [0.3, 1.0], angle: [0.55, 1.0], len: [1.1, 0.7], up: 0.01, out: 0, droop: 0.12, jitter: 0.12, segs: 2 },
+    cards: { perTwig: 4, scale: [1.0, 1.25], droop: 0.18 },
+    tints: [0x47652a, 0x55752f, 0x3b5624]
   },
-  { // 1: Honey locust: slim trunk forking into spreading, zigzag limbs, an open layered crown of feathery fronds
-    name: 'locust', tiles: [1],
-    trunk: { r: 0.24, top: 5.6, lean: 0.07, segs: 7 },
-    limbs: { n: 8, y: [2.6, 5.3], tilt: [1.2, 0.35], len: [4.2, 2.9], r: 0.6, up: 0.05, out: 0, droop: 0, jitter: 0.2, segs: 6 },
-    branches: { n: 5, t: [0.25, 0.98], angle: [0.55, 1.05], len: [0.58, 0.38], up: 0.03, out: 0.03, droop: 0.02, jitter: 0.18, segs: 4 },
-    twigs: { n: 4, t: [0.25, 1.0], angle: [0.55, 1.05], len: [0.95, 0.6], up: 0, out: 0, droop: 0.08, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.2, 1.6], droop: 0.15 },
-    tints: [0x667a34, 0x73863c, 0x5a6f30]
+  { // 1: Bidueiro (silver birch): slim pale trunk, airy open limbs and long drooping twigs of small bright leaves
+    name: 'birch', tiles: [2],
+    trunk: { r: 0.16, top: 9.8, lean: 0.08, segs: 8 },
+    limbs: { n: 5, y: [4.4, 8.9], tilt: [0.85, 0.42], len: [3.1, 1.9], r: 0.55, up: 0.01, out: 0.01, droop: 0.16, jitter: 0.14, segs: 6 },
+    branches: { n: 4, t: [0.3, 1.0], angle: [0.55, 1.0], len: [0.58, 0.38], up: 0, out: 0.01, droop: 0.2, jitter: 0.14, segs: 4 },
+    twigs: { n: 3, t: [0.25, 1.0], angle: [0.5, 0.95], len: [0.9, 0.58], up: 0, out: 0, droop: 0.32, jitter: 0.14, segs: 2 },
+    cards: { perTwig: 3, scale: [0.92, 1.18], droop: 0.55 },
+    tints: [0x6f8f3a, 0x7f9e45, 0x5e7c30]
   },
-  { // 2: American elm: trunk forking low into upright limbs that arch outward, a tall vase with drooping twigs
-    name: 'elm', tiles: [2],
-    trunk: { r: 0.34, top: 4.3, lean: 0.03, segs: 6 },
-    limbs: { n: 9, y: [2.9, 4.1], tilt: [0.6, 0.08], len: [6.5, 7.0], r: 0.56, up: 0, out: 0.075, droop: 0, jitter: 0.1, segs: 7 },
-    branches: { n: 8, t: [0.2, 1.0], angle: [0.5, 1.05], len: [0.44, 0.24], up: 0, out: 0.05, droop: 0.07, jitter: 0.12, segs: 4 },
-    twigs: { n: 4, t: [0.2, 1.0], angle: [0.5, 1.2], len: [1.25, 0.8], up: 0, out: 0, droop: 0.16, jitter: 0.16, segs: 2 },
-    cards: { perTwig: 3, scale: [1.35, 1.8], droop: 0.35 },
-    tints: [0x45602d, 0x516b33, 0x3c5528]
+  { // 2: Ameneiro (black alder): trunk forking low into upright limbs arching over the river, with drooping twigs
+    name: 'alder', tiles: [2],
+    trunk: { r: 0.25, top: 7.2, lean: 0.04, segs: 7 },
+    limbs: { n: 5, y: [3.0, 6.4], tilt: [0.65, 0.3], len: [5.6, 4.0], r: 0.6, up: 0.01, out: 0.05, droop: 0.02, jitter: 0.08, segs: 7 },
+    branches: { n: 5, t: [0.32, 1.0], angle: [0.5, 0.88], len: [0.48, 0.3], up: 0.01, out: 0.03, droop: 0.08, jitter: 0.1, segs: 4 },
+    twigs: { n: 3, t: [0.3, 1.0], angle: [0.5, 0.95], len: [1.1, 0.72], up: 0, out: 0, droop: 0.18, jitter: 0.12, segs: 2 },
+    cards: { perTwig: 3, scale: [1.0, 1.25], droop: 0.32 },
+    tints: [0x466428, 0x55722f, 0x3a5622]
+  },
+  { // 3: Eucalipto: tall straight blue-green gum with a high open crown and long drooping twigs
+    name: 'eucalyptus', tiles: [2],
+    trunk: { r: 0.26, top: 13.5, lean: 0.055, segs: 9 },
+    limbs: { n: 5, y: [7.6, 12.3], tilt: [0.95, 0.36], len: [4.5, 2.6], r: 0.58, up: 0.035, out: 0.02, droop: 0.02, jitter: 0.09, segs: 7 },
+    branches: { n: 5, t: [0.28, 0.98], angle: [0.55, 0.95], len: [0.64, 0.38], up: 0.01, out: 0.03, droop: 0.1, jitter: 0.13, segs: 4 },
+    twigs: { n: 4, t: [0.25, 1.0], angle: [0.5, 1.0], len: [1.28, 0.8], up: 0, out: 0, droop: 0.24, jitter: 0.14, segs: 2 },
+    cards: { perTwig: 3, scale: [0.95, 1.2], droop: 0.5 },
+    tints: [0x51705a, 0x5f7f66, 0x46634f]
+  },
+  { // 4: Piñeiro (maritime / radiata pine): tall straight trunk with whorled, rising limbs and a dark conical crown
+    name: 'pine', tiles: [1],
+    trunk: { r: 0.24, top: 14.6, lean: 0.025, segs: 9 },
+    limbs: { n: 7, y: [3.8, 12.6], tilt: [1.28, 0.42], len: [4.3, 1.8], r: 0.52, up: 0.045, out: 0, droop: 0.01, jitter: 0.05, segs: 6 },
+    branches: { n: 4, t: [0.32, 0.98], angle: [0.52, 0.82], len: [0.56, 0.34], up: 0.02, out: 0.01, droop: 0.02, jitter: 0.08, segs: 4 },
+    twigs: { n: 4, t: [0.25, 1.0], angle: [0.5, 0.9], len: [0.74, 0.44], up: 0.02, out: 0, droop: 0.02, jitter: 0.08, segs: 2 },
+    cards: { perTwig: 3, scale: [0.92, 1.16], droop: 0.08 },
+    tints: [0x2f4a2c, 0x3b5933, 0x274024]
+  },
+  { // 5: Carballo (English / pedunculate oak): short heavy trunk, massive low spreading limbs and a broad dense crown
+    name: 'oak', tiles: [0],
+    trunk: { r: 0.38, top: 5.2, lean: 0.04, segs: 7 },
+    limbs: { n: 6, y: [2.4, 4.6], tilt: [1.15, 0.5], len: [6.0, 3.8], r: 0.68, up: 0.04, out: 0.03, droop: 0.01, jitter: 0.1, segs: 7 },
+    branches: { n: 5, t: [0.3, 1.0], angle: [0.52, 0.95], len: [0.62, 0.4], up: 0.04, out: 0.02, droop: 0.02, jitter: 0.1, segs: 4 },
+    twigs: { n: 3, t: [0.3, 1.0], angle: [0.55, 1.0], len: [1.16, 0.76], up: 0.01, out: 0, droop: 0.08, jitter: 0.12, segs: 2 },
+    cards: { perTwig: 4, scale: [1.0, 1.25], droop: 0.12 },
+    tints: [0x3d5a27, 0x48662c, 0x344f21]
   }
 ];
 
@@ -1259,4 +1276,4 @@ function createTreeField(renderer, sites, colliders = []) {
   return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
 }
 
-export { createTreeField };
+export { createTreeField, createLeafAtlas, buildTreeGeometries, coverageMips, SPECIES as TREE_SPECIES };
