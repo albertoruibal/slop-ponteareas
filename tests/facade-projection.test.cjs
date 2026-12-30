@@ -37,8 +37,8 @@ const frame = source.match(/const facadeNormalVertex =[\s\S]*?const facadeAlongZ
 assert.ok(frame, 'the shared camera-independent facade frame must exist');
 const projectionStart = source.indexOf('function facadeCell(');
 const projection = source.slice(source.indexOf('{', projectionStart) + 1, source.indexOf('let bayWidth', projectionStart));
-const interiorStart = source.indexOf('const rayWorld =', source.indexOf('const interiorSlope ='));
-const interior = source.slice(interiorStart, source.indexOf('return', interiorStart));
+const interiorStart = source.indexOf('const rayWorld =', source.indexOf('const evaluateApartmentInterior'));
+const interior = source.slice(interiorStart, source.indexOf('// Slab intersection', interiorStart));
 const buildFrame = vm.runInNewContext(`(function (normalLocal, modelNormalMatrix, normalWorldGeometry, cameraViewMatrix) {
   ${frame[0]}
   return {
@@ -76,7 +76,7 @@ function roundTrip(normal, camera) {
 
 for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
   test(`45-degree facade (${sx}, ${sz}) keeps its windows and room frame across camera rotations`, () => {
-    // Exact normal of One WTC's fitted diagonal glass shaft, including its slight outward slope.
+    // Exact normal of a fitted diagonal glass shaft, including its slight outward slope.
     const normal = new Node([sx * 0.7068521976470947, -0.02683299221098423, sz * 0.7068521976470947]);
     const reference = buildFrame(normal, matrix(identity), normal, matrix(identity));
     const room = reference.interior(position, eye);
@@ -100,9 +100,23 @@ for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
   });
 }
 
+test('every facade field read by the ground floor and entrances is returned by facadeCell', () => {
+  const cellStart = source.indexOf('function facadeCell(');
+  const returnStart = source.indexOf('return {', cellStart);
+  const cellReturn = source.slice(returnStart, source.indexOf('\n}', returnStart));
+  assert.match(cellReturn, /\bbelowFirst\b/, 'facadeCell must export belowFirst for the procedural lower floor');
+  const provided = new Set(cellReturn.match(/[A-Za-z_]\w*/g));
+  for (const match of source.matchAll(/const \{([^}]*)\} = facade;/g)) {
+    for (const entry of match[1].split(',')) {
+      const name = entry.trim().split(':')[0].trim();
+      assert.ok(provided.has(name), `facade.${name} is destructured but never returned by facadeCell`);
+    }
+  }
+});
+
 test('surveyed storefronts remain glazed above the sidewalk while cut-off storeys stay solid', () => {
   const masks = source.slice(source.indexOf('let partial =', projectionStart), source.indexOf('const solid =', projectionStart));
-  const evaluate = vm.runInNewContext(`(function (vCoord, fromTop, wallH, floorHeight, gridV, footprintLocal) {
+  const evaluate = vm.runInNewContext(`(function (vCoord, fromTop, wallH, floorHeight, gridV, firstFloorY, footprintLocal) {
     const boxLocal = true, wall = float(1);
     ${masks}
     return partial;
@@ -111,7 +125,7 @@ test('surveyed storefronts remain glazed above the sidewalk while cut-off storey
     step: (edge, v) => binary(edge, v, (a, b) => b < a ? 0 : 1)
   });
   const partial = (y, bottom, height, footprintLocal) => scalar(evaluate(
-    new Node(y), new Node(bottom + height - y), new Node(height), new Node(3.5), new Node(y / 3.5), footprintLocal));
+    new Node(y), new Node(bottom + height - y), new Node(height), new Node(3.5), new Node(y / 3.5), new Node(3.5), footprintLocal));
 
   assert.equal(partial(2, 0.22, 10, true), 0, 'the sidewalk offset must not blank the ground floor');
   assert.equal(partial(5, 0.22, 10, true), 0, 'complete upper storeys retain their windows');

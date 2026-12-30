@@ -266,7 +266,7 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
         // Under the front of the awning, aimed at the sidewalk in front of the shop
         const out = a.w * 0.7;
         spot.position.set(x + nx * out, a.y - AWNING_DROP * 0.7 - 0.1, z + nz * out);
-        spot.target.position.set(x + nx * 2.4, 0, z + nz * 2.4);
+        spot.target.position.set(x + nx * 2.4, a.groundY ?? 0, z + nz * 2.4);
         spot.target.updateMatrixWorld();
         spot.color.copy(SPOT_COLORS[a.colorIdx % SPOT_COLORS.length]);
         spot.intensity = SPOT_INTENSITY * level * (1 - THREE.MathUtils.smoothstep(effDist, cutoff * 0.62, cutoff));

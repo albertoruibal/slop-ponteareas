@@ -28,6 +28,7 @@ const THREE = {
   },
   Group: class { constructor() { this.children = []; } add(child) { this.children.push(child); } },
   BufferGeometry: Geometry, Float32BufferAttribute: Attribute, Mesh,
+  MeshStandardNodeMaterial: class { constructor(options) { Object.assign(this, options); } },
   ShapeUtils: {
     isClockWise: points => signedArea(points) < 0,
     triangulateShape(outer, holes) {
@@ -38,12 +39,19 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
-const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
+const ground = loadModule(readFileSync(join(__dirname, '../js/building-ground.js'), 'utf8'), {
   imports: { './building-collision.js': collision }
+});
+const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
+  imports: { './building-collision.js': collision, './building-ground.js': ground }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
-    './building-collision.js': collision, './building-details.js': details }
+    './building-collision.js': collision, './building-details.js': details, './building-ground.js': ground,
+    './building-style.js': {
+      // Preserve the pre-Cadastre heuristic for the fixtures: single small volumes pitch.
+      wantsPitchedRoof: ({ height, area, fromParts }) => !fromParts && height > 0 && height <= 24 && area > 0 && area <= 1200
+    } }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
@@ -54,9 +62,9 @@ const record = (outer, extra = {}) => {
   b.cz = (Math.min(...points.map(p => p.z)) + Math.max(...points.map(p => p.z))) / 2;
   return b;
 };
-const build = (records, getNeighbours) => {
+const build = (records, getNeighbours, terrainAt) => {
   triangulations = [];
-  return createBuildingFootprints([{ material: {}, records, getNeighbours }]);
+  return createBuildingFootprints([{ material: {}, records, getNeighbours, terrainAt }]);
 };
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} != ${expected}`);
 
@@ -233,7 +241,7 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     let state = seed * 7919;
     const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
     b.awnings = [];
-    details.addBuildingDetails(b, { cornices: [], waterTowers: [], hvacUnits: [], awnings: b.awnings, scaffoldSheds: [] },
+    details.addBuildingDetails(b, { awnings: b.awnings, scaffoldSheds: [] },
       { masonry: true, rand, neighbours: [b], groundFloor: 3.7 });
     triangulations = [];
     const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
@@ -257,4 +265,162 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
   assert.ok(checked > 20, 'exercise actual awnings');
+});
+
+test('terrain elevation offsets building walls and adds a foundation below the downhill side', () => {
+  const b = record(square(), { baseY: 12, foundationBottom: 9.5 });
+  const mesh = build([b]).children[0];
+  const pos = mesh.geometry.attributes.position.array;
+  for (let i = 0; i < 16; i++) {
+    const bottom = i % 4 < 2;
+    close(pos[i * 3 + 1], (bottom ? 0.22 : 60.22) + 12);
+  }
+  const roof = mesh.geometry.attributes.position.array.slice(16 * 3);
+  for (let i = 1; i < roof.length; i += 3) close(roof[i], 72.22);
+  const group = build([b]);
+  const foundation = group.children.find((child) => child.name === 'SurveyedBuildingFoundationChunk');
+  assert.ok(foundation, 'sloped buildings get a stone foundation skirt');
+  const fpos = foundation.geometry.attributes.position.array;
+  const fys = Array.from({ length: fpos.length / 3 }, (_, i) => fpos[i * 3 + 1]);
+  assert.ok(Math.abs(Math.min(...fys) - 9.5) < 1e-5);
+  assert.ok(Math.abs(Math.max(...fys) - 12.22) < 1e-5, 'foundation stops at the sidewalk, not at the first-floor top');
+  // Storefront walls start at the sidewalk while the facade wall starts at the first floor; the foundation
+  // must still stop at the sidewalk so it never z-fights the shop fronts.
+  const shopGroup = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], {});
+  const shopFoundation = shopGroup.children.find((child) => child.name === 'SurveyedBuildingFoundationChunk');
+  const shopYs = Array.from({ length: shopFoundation.geometry.attributes.position.array.length / 3 },
+    (_, i) => shopFoundation.geometry.attributes.position.array[i * 3 + 1]);
+  assert.ok(Math.abs(Math.max(...shopYs) - 12.22) < 1e-5);
+});
+
+test('small low-rise buildings get pitched roofs while larger footprints stay flat', () => {
+  const pitched = build([record(square(), { height: 6 })]).children[0].geometry;
+  const pitchedPositions = pitched.attributes.position.array;
+  const pitchedNormals = pitched.attributes.normal.array;
+  let ridge = -Infinity;
+  for (let i = 0; i < pitchedPositions.length; i += 3) ridge = Math.max(ridge, pitchedPositions[i + 1]);
+  assert.ok(ridge > 6.22 + 1, 'the roof rises to a ridge above the eaves');
+  for (let i = 0; i < pitchedNormals.length; i += 3) {
+    const y = pitchedNormals[i + 1];
+    if (y > 0) assert.ok(y >= 0.75, 'sloped roof faces stay in the roof shader branch');
+  }
+  assert.ok(pitched.index.length > 30, 'the roof adds sloped faces');
+
+  const rotated = square().map(({ x, z }) => p(x * Math.cos(0.43) - z * Math.sin(0.43), x * Math.sin(0.43) + z * Math.cos(0.43)));
+  const rotatedNormals = build([record(rotated, { height: 6 })]).children[0].geometry.attributes.normal.array;
+  for (let i = 0; i < rotatedNormals.length; i += 3) {
+    if (rotatedNormals[i + 1] > 0) close(Math.hypot(rotatedNormals[i], rotatedNormals[i + 1], rotatedNormals[i + 2]), 1);
+  }
+
+  const wide = build([record([p(0, 0), p(40, 0), p(40, 32), p(0, 32)], { height: 6 })]).children[0].geometry;
+  let wideTop = -Infinity;
+  for (let i = 1; i < wide.attributes.position.array.length; i += 3) wideTop = Math.max(wideTop, wide.attributes.position.array[i]);
+  close(wideTop, 6.22);
+  assert.equal(wide.index.length, 30, 'a large low footprint keeps the flat roof');
+});
+
+test('footprint aspect ratio infers two-sided gable and four-sided hip roofs', () => {
+  const roofNormals = mesh => {
+    const attrs = mesh.geometry.attributes, unique = new Set();
+    for (let i = 0; i < attrs.normal.array.length / 3; i++) {
+      if (attrs.facadeWall.array[i * 3 + 2] !== 4) continue;
+      unique.add([0, 1, 2].map(k => attrs.normal.array[i * 3 + k].toFixed(4)).join(','));
+    }
+    return unique;
+  };
+  const rectangle = (w, d) => [p(0, 0), p(w, 0), p(w, d), p(0, d)];
+  const elongated = build([record(rectangle(20, 10), { height: 6 })]).children[0];
+  const squareRoof = build([record(rectangle(10, 10), { height: 6 })]).children[0];
+  assert.equal(roofNormals(elongated).size, 2, 'a long rectangle gets two roof slopes');
+  assert.equal(roofNormals(squareRoof).size, 4, 'a square footprint gets four roof slopes');
+  const gableEnds = Array.from(elongated.geometry.attributes.facadeWall.array).filter((v, i) => i % 3 === 2 && v === 3);
+  assert.ok(gableEnds.length >= 6, 'the gable ends close the roof as solid walls');
+});
+
+test('sampled roof class and colour travel with every footprint vertex', () => {
+  const sample = [1, 255, 0, 128, 12];
+  const flat = build([record(square(), { height: 6, roofSample: sample })]).children[0].geometry.attributes;
+  const pitched = build([record([p(0, 0), p(20, 0), p(20, 10), p(0, 10)], { height: 6, roofSample: sample })]).children[0].geometry.attributes;
+  for (const attrs of [flat, pitched]) {
+    const vertices = attrs.position.array.length / 3;
+    assert.equal(attrs.roof.array.length, vertices * 4);
+    for (let i = 0; i < vertices; i++) {
+      assert.equal(attrs.roof.array[i * 4], 1);
+      close(attrs.roof.array[i * 4 + 1], 1);
+      close(attrs.roof.array[i * 4 + 2], 0);
+      close(attrs.roof.array[i * 4 + 3], 0.2158605);
+    }
+  }
+  const unknown = build([record(square(), { height: 6 })]).children[0].geometry.attributes;
+  for (let i = 0; i < unknown.roof.array.length; i += 4) {
+    assert.equal(unknown.roof.array[i], 0);
+    close(unknown.roof.array[i + 1], 0);
+  }
+});
+
+test('detached buildings on one Cadastre property reset their terrain reference by building', () => {
+  const low = square(0), high = square(100);
+  const source = record(low, {
+    height: 10,
+    polygons: [{ outer: low, holes: [] }, { outer: high, holes: [] }]
+  });
+  const terrainAt = (x) => (x >= 100 ? 30 : 5);
+  const mesh = build([source], undefined, terrainAt).children[0];
+  const pos = mesh.geometry.attributes.position.array;
+  const ysByBuilding = { low: new Set(), high: new Set() };
+  for (let i = 0; i < pos.length; i += 3) {
+    const bucket = pos[i] < 50 ? ysByBuilding.low : ysByBuilding.high;
+    bucket.add(Number(pos[i + 1].toFixed(2)));
+  }
+  // Low building sits on its own datum (5 m ground) and reaches 10.22 above it, not the uphill building's 30 m datum.
+  assert.ok(ysByBuilding.low.has(4.82) && ysByBuilding.low.has(15.22),
+    `low building stays on its own ground: ${[...ysByBuilding.low]}`);
+  assert.ok(ysByBuilding.high.has(29.82) && ysByBuilding.high.has(40.22),
+    `high building keeps the higher reference: ${[...ysByBuilding.high]}`);
+});
+
+test('connected Cadastre parts share one terrain datum so stepped volumes stay attached', () => {
+  const low = square(0), tall = square(10);
+  const source = record(low, {
+    height: 20,
+    polygons: [{ outer: [p(0, 0), p(20, 0), p(20, 10), p(0, 10)], holes: [] }],
+    parts: [
+      { floors: 1, polygons: [{ outer: low, holes: [] }] },
+      { floors: 4, polygons: [{ outer: tall, holes: [] }] }
+    ]
+  });
+  const terrainAt = (x) => (x >= 10 ? 30 : 5);
+  const mesh = build([source], undefined, terrainAt).children[0];
+  const pos = mesh.geometry.attributes.position.array;
+  const tops = new Set();
+  for (let i = 1; i < pos.length; i += 3) tops.add(Number(pos[i].toFixed(2)));
+  // Touching parts belong to one building: their datum is the highest ground under the whole footprint (30 m),
+  // so the low part tops out at 30 + 5.22 and the tall part at 30 + 20.22.
+  assert.ok(tops.has(35.22) && tops.has(50.22), `connected parts share the building datum: ${[...tops]}`);
+});
+
+test('Cadastre building parts extrude as stepped volumes with proportional heights', () => {
+  const low = { outer: square(0), holes: [] };
+  const tall = { outer: square(10), holes: [] };
+  const record = (outer, extra = {}) => {
+    const b = { polygons: [{ outer, holes: [] }], height: 20, seed: 123, tone: 0.75, storefronts: false, ...extra };
+    const points = b.polygons.flatMap(p => p.outer);
+    b.cx = (Math.min(...points.map(p => p.x)) + Math.max(...points.map(p => p.x))) / 2;
+    b.cz = (Math.min(...points.map(p => p.z)) + Math.max(...points.map(p => p.z))) / 2;
+    return b;
+  };
+  const source = record(square(), {
+    polygons: [{ outer: [p(0, 0), p(20, 0), p(20, 10), p(0, 10)], holes: [] }],
+    parts: [
+      { floors: 1, polygons: [low] },
+      { floors: 4, polygons: [tall] }
+    ]
+  });
+  const mesh = build([source]).children[0], attrs = mesh.geometry.attributes;
+  const tops = new Set();
+  for (let i = 1; i < attrs.position.array.length; i += 3) tops.add(Number(attrs.position.array[i].toFixed(2)));
+  assert.ok(tops.has(5.22), 'the 1-storey volume tops out at a quarter of the building height');
+  assert.ok(tops.has(20.22), 'the 4-storey volume reaches the full roof height');
+  // Each volume has its own four walls and flat roof, one 10x10 footprint each: 4 wall quads + 2 roof triangles per volume.
+  assert.equal(mesh.geometry.index.length / 3, 20, 'two quads per wall strip plus roof triangles for two volumes');
 });
