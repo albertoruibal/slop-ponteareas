@@ -37,7 +37,7 @@ import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part, mirrorSection, roundedBox } from './vehicles.js';
 import { CAR_PARTS, buildBodyLoft, carBodyHalfWidthAt, viewRayDerivatives, objectViewRay, throughGlass, COAT } from './cars.js';
 
-// A 40-ft low-floor MTA bus lofted with the car body machinery: rounded plan-view corners, a raked windshield, a
+// A 40-ft low-floor transit bus lofted with the car body machinery: rounded plan-view corners, a raked windshield, a
 // tight roof radius and arches over the wheels; bumpers, the folded front bike rack, stalk mirrors and the roof AC &
 // battery pods are separate pieces of the same mesh (partId). Windows, doors, livery & lamps are painted by
 // createLoftedBusMaterial(); destination signs are textured panels (buildBusSignGeometry).
@@ -529,16 +529,16 @@ function busInterior(o, d, hash) {
 }
 
 /**
- * Creates the TSL procedural material for MTA New Flyer Xcelsior XD40/XE40 buses:
- * - Black wraparound front windshield & destination-sign mask with 5 amber roof brow marker LEDs, wipers & MTA badge
- * - Swept Xcelsior LED projector headlamp clusters, front/rear NY plates, 4-lamp vertical circular rear LED columns,
+ * Creates the TSL procedural material for New Flyer Xcelsior XD40/XE40 buses:
+ * - Black wraparound front windshield & destination-sign mask with 5 amber roof brow marker LEDs, wipers & circular badge
+ * - Swept Xcelsior LED projector headlamp clusters, front/rear plates, 4-lamp vertical circular rear LED columns,
  *   stamped upper-rear air intake louvers & rear ad frame
  * - Framed side window band with upper transom bar, interior passenger seats, yellow vertical grab stanchions & ceiling
  *   lighting (illuminated at night), plus glazed dual-leaf curb-side front & rear doors
  * - Per-instance livery variety (zero extra draw calls via `busState.w` or `instanceIndex`):
- *   0/default: Current MTA NYC Transit Blue/Gold livery (deep royal blue, yellow-gold rear cap, gold/cyan upper swoop & speed lines)
- *   1: MTA +Select Bus Service+ (SBS) livery (vivid turquoise/cyan lower body & front fascia, royal blue upper, gold swoop)
- *   2: Classic MTA White & Blue Stripe livery (pearl white body, vivid blue belt stripe & cyan ribbon)
+ *   0/default: Current Transit Blue/Gold livery (deep royal blue, yellow-gold rear cap, gold/cyan upper swoop & speed lines)
+ *   1: +Select Bus Service+ (SBS) livery (vivid turquoise/cyan lower body & front fascia, royal blue upper, gold swoop)
+ *   2: Classic White & Blue Stripe livery (pearl white body, vivid blue belt stripe & cyan ribbon)
  */
 function createLoftedBusMaterial() {
   if (_busLoftedMat) return _busLoftedMat;
@@ -606,7 +606,7 @@ function createLoftedBusMaterial() {
     vertexStage(
       vec2(
         step(0.5, slot4).mul(step(slot4, 1.5)), // x = isSBS (slot 1, 25%)
-        step(2.5, slot4) // y = isLegacy (slot 3, 25%); slots 0 & 2 (50%) = Current MTA Blue/Gold
+        step(2.5, slot4) // y = isLegacy (slot 3, 25%); slots 0 & 2 (50%) = Current Blue/Gold
       )
     )
   );
@@ -712,13 +712,13 @@ function createLoftedBusMaterial() {
     .mul(covUp(0.35, p.y, invY))
     .mul(side);
 
-  // 4. Three Authentic MTA Liveries (Current Blue/Gold, Select Bus Service Cyan/Blue, Legacy White/Blue)
+  // 4. Three Authentic Liveries (Current Blue/Gold, Select Bus Service Cyan/Blue, Legacy White/Blue)
   const shadeY = smoothstep(0.34, 1.25, p.y).mul(0.16).add(0.84);
-  const mtaRoyalBlue = color(0x16358a);
-  const mtaSkyBlue = color(0x1a88e0);
+  const liveryRoyalBlue = color(0x16358a);
+  const liverySkyBlue = color(0x1a88e0);
   const sbsCyan = color(0x1fb8d0);
-  const mtaGold = color(0xf0b21a);
-  const mtaWhite = color(0xedf1f6);
+  const liveryGold = color(0xf0b21a);
+  const liveryWhite = color(0xedf1f6);
 
   // Upper-front gold & sky-blue swoop arc (from z = 0.8..4.55 above the windows); filtered across its slope
   const uArc = p.z.sub(2.65).div(1.95);
@@ -758,28 +758,28 @@ function createLoftedBusMaterial() {
 
   // Assemble Current (2016+) & SBS livery
   const lowerBelt = covAt(1.2, p.y, invY).mul(max(side, front));
-  let modernLivery = mix(mtaRoyalBlue, sbsCyan, isSBS.mul(lowerBelt));
-  modernLivery = mix(modernLivery, mix(mtaSkyBlue, sbsCyan, isSBS), max(upperSkyFill, max(midSkyBand, frontSpeedLines)));
-  modernLivery = mix(modernLivery, mtaGold, max(max(upperGoldArc, midGoldBand), rearSpeedLines));
+  let modernLivery = mix(liveryRoyalBlue, sbsCyan, isSBS.mul(lowerBelt));
+  modernLivery = mix(modernLivery, mix(liverySkyBlue, sbsCyan, isSBS), max(upperSkyFill, max(midSkyBand, frontSpeedLines)));
+  modernLivery = mix(modernLivery, liveryGold, max(max(upperGoldArc, midGoldBand), rearSpeedLines));
   modernLivery = mix(modernLivery, color(0xeaa818), rear);
 
   // Assemble Classic / Legacy White & Blue Stripe livery
   const blueStripe = band(p.y.sub(1.04), 0.145, invY);
   const cyanRibbon = band(p.y.sub(0.8325), 0.0125, invY);
-  const legacyLivery = mix(mix(mtaWhite, color(0x0055b3), blueStripe), color(0x00a4e4), cyanRibbon);
+  const legacyLivery = mix(mix(liveryWhite, color(0x0055b3), blueStripe), color(0x00a4e4), cyanRibbon);
 
   const skirt = covAt(0.415, p.y, invY);
   const livery = mix(mix(modernLivery, legacyLivery, isLegacy), color(0x181c22), skirt).mul(shadeY).mul(0.82);
 
-  // Front MTA circular badge, SBS front lettering band, wheelchair icon & front/rear NY license plates
-  const dMta = length(vec2(p.x, p.y.sub(0.95)));
-  const mtaOuter = covAt(0.102, dMta, invXY).mul(front);
-  const mtaBlueCut = smoothstep(-0.015, -0.035, p.x.add(p.y.sub(0.95).mul(0.22))).add(
+  // Front circular badge, SBS front lettering band, wheelchair icon & front/rear license plates
+  const dBadge = length(vec2(p.x, p.y.sub(0.95)));
+  const badgeOuter = covAt(0.102, dBadge, invXY).mul(front);
+  const badgeCut = smoothstep(-0.015, -0.035, p.x.add(p.y.sub(0.95).mul(0.22))).add(
     mix(float(0.48), smoothstep(0.42, 0.62, fract(p.x.add(p.y.mul(0.25)).mul(16.0))), fineFade(fwX))
       .mul(band(p.y.sub(0.95), 0.042, invY))
       .mul(smoothstep(-0.03, -0.01, p.x))
   );
-  const mtaDisc = mtaOuter.mul(one.sub(clamp(mtaBlueCut, 0.0, 1.0).mul(0.88)));
+  const badgeDisc = badgeOuter.mul(one.sub(clamp(badgeCut, 0.0, 1.0).mul(0.88)));
   const sbsFrontBand = boxMask(p.x, p.y.sub(0.78), 0.48, 0.032, invX, invY)
     .mul(mix(float(0.65), smoothstep(0.28, 0.45, fract(p.x.mul(14.0))), fineFade(fwX)))
     .mul(front)
@@ -832,7 +832,7 @@ function createLoftedBusMaterial() {
   body = mix(body, color(0x282418).mul(rearUpperSlats), rearLouverArea);
   body = mix(body, color(0x1c222b), rearAdFrame);
   body = mix(body, color(0x162e48), rearAdInner);
-  body = mix(body, color(0xf2f6fa), max(mtaDisc, sbsFrontBand));
+  body = mix(body, color(0xf2f6fa), max(badgeDisc, sbsFrontBand));
   body = mix(body, color(0x1258b8), wheelchairBadge);
   body = mix(body, color(0x143884), rearBumperStickers);
   body = mix(body, color(0x12151a), max(pod, rearBezel));

@@ -184,6 +184,7 @@ function trafficHarness(vehicles) {
   const context = { ...physics, vehicles, contactA: {}, contactB: {}, vehicleHit: {}, impacted: [], collisionStep: 0, clock: 0,
     clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)),
     shove(v, dx, dz) { v.x += dx; v.z += dz; },
+    terrainHeightAt: () => 0,
     reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {}, goRound() {}, roomBehind: () => 0,
     accelerate(v) { v.acc = -3; }, steer() {}, enter() {}, leave() {} };
   vm.runInNewContext(['CRASH_SPEED', 'SLIDE_FRICTION', 'SHOVE_REACH', 'PEDAL_RISE', 'BRAKE_RISE'].map(trafficConst).join('\n'), context);
@@ -305,6 +306,7 @@ test('a car knocked sideways slides to a stop at the tyres\' grip', () => {
 
 test('a shove carries a car up to the curb and no further', () => {
   const context = { clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)), connector() {}, curvePoint() {},
+    terrainHeightAt: () => 0,
     network: { isRoadClear: (x) => x >= -3.1 && x <= 3.1 } };
   vm.runInNewContext(trafficConst('SHOVE_REACH') + '\n' + trafficSource.match(/^  const sidePoint = .*$/m)[0].replace(/^\s*const /, 'var ')
     + '\n' + trafficSource.match(/^  const at = .*$/m)[0].replace(/^\s*const /, 'var '), context);

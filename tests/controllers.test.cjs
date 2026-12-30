@@ -21,13 +21,15 @@ function eventTarget() {
   };
 }
 
-function keyboardHarness(nyc = {}) {
+function keyboardHarness(overrides = {}) {
   const window = eventTarget();
   const document = { ...eventTarget(), hidden: false };
   const config = {
     streetZ: () => 0,
     isTypingInField: (event) => ['INPUT', 'SELECT'].includes(event.target?.tagName),
-    ...nyc
+    terrainHeightAt: () => 0,
+    terrainTiltAt: () => ({ pitch: 0, roll: 0 }),
+    ...overrides
   };
   const { ThirdPersonControllerManager } = loadModule(source, {
     globals: { window, document },
@@ -882,4 +884,21 @@ test('cyclist braking stops briskly, pauses at zero before reversing, and suppor
   blocked.controller.keys.forward = true;
   for (let i = 0; i < 120; i++) blocked.controller.updateCyclist(1 / 60);
   assert.ok(blocked.cyclist.speed < 0.05, `wall-blocked cyclist clamps phantom speed (got ${blocked.cyclist.speed})`);
+});
+
+test('ground height follows terrain and keeps the sidewalk curb offset', () => {
+  const terrainHeightAt = (x, z) => x * 0.1 + z * 0.01;
+  const h = keyboardHarness({
+    CENTRAL_PARK_BOUNDS: { minX: -1000, maxX: -900, minZ: -1000, maxZ: -900 },
+    ISLAND_BOUNDS: { sidewalkHeight: 0.22 },
+    terrainHeightAt,
+    blockAt: () => null,
+    getIslandBoundsAtZ: () => ({ westX: -1000, eastX: 1000 })
+  });
+  const c = h.controller;
+  c.isPointOnSidewalk = () => true;
+  assert.equal(c.getGroundHeight(10, 20, 'person'), terrainHeightAt(10, 20) + 0.22);
+  c.isPointOnSidewalk = () => false;
+  assert.equal(c.getGroundHeight(10, 20, 'person'), terrainHeightAt(10, 20));
+  assert.equal(c.getGroundHeight(10, 20, 'car'), terrainHeightAt(10, 20));
 });

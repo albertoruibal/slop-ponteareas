@@ -160,7 +160,7 @@ class CityAudioSystem {
     this.disposed = false;
     this.supported = !!(globalThis.AudioContext || globalThis.webkitAudioContext);
     this.enabled = true;
-    try { this.enabled = localStorage.getItem('nyc-sound') !== 'off'; } catch { /* Private browsing. */ }
+    try { this.enabled = localStorage.getItem('ponteareas-sound') !== 'off'; } catch { /* Private browsing. */ }
     const smallDevice = navigator.hardwareConcurrency <= 4 || matchMedia('(pointer: coarse)').matches;
     this.limits = smallDevice ? { motors: 6, sirens: 1, events: 5 } : { motors: 8, sirens: 2, events: 8 };
     this.motors = new Map();
@@ -280,7 +280,7 @@ class CityAudioSystem {
 
   setEnabled(enabled) {
     this.enabled = !!enabled;
-    try { localStorage.setItem('nyc-sound', this.enabled ? 'on' : 'off'); } catch { /* Storage is optional. */ }
+    try { localStorage.setItem('ponteareas-sound', this.enabled ? 'on' : 'off'); } catch { /* Storage is optional. */ }
     if (this.enabled) this.unlock();
     else {
       this.reset();
@@ -484,7 +484,7 @@ class CityAudioSystem {
     const vehicle = impact.kind === 'vehicle' ? a === player ? b : b === player ? a : null : null;
     let honked = false;
     if (vehicle && separated && now - contact.horn > 1.5) {
-      honked = this.emit('horn', { id: vehicle, x: vehicle.x, y: 0.7, z: vehicle.z,
+      honked = this.emit('horn', { id: vehicle, x: vehicle.x, y: (vehicle.y ?? 0) + 0.7, z: vehicle.z,
         heading: vehicle.yaw + vehicle.yawOffset, seed: ++this.collisionSequence },
       { intensity: 0.8, when: now + 0.12, priority: true, bus: !!vehicle.bus });
       if (honked) contact.horn = this.lastHorn = now;

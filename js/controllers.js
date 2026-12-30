@@ -5,7 +5,10 @@ import {
   getIslandBoundsAtZ,
   isTypingInField,
   blockAt,
-  streetZ
+  isOnRoad,
+  onRoad,
+  terrainHeightAt,
+  terrainTiltAt
 } from './city-config.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import {
@@ -41,14 +44,17 @@ import { resolveVehicleContact } from './vehicle-physics.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
-// Spawn on 5th Ave at 37th St, facing south down the avenue toward the Empire State Building (34th St)
-const SPAWN_Z = streetZ(37);
+// Spawn on Praza Maior, Ponteareas (OSM-verified open square), facing south.
+const SPAWN_X = -85.8;
+const SPAWN_Z = -148.8;
 const groundCollider = { type: 'ground' };
 
 const CAR_DRIVE = {
   speed: 36, reverseSpeed: 10.5, acceleration: 4.5,
   powerSpeed: 14.5, // Above 52 km/h, engine power limits acceleration.
   rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9,
+  offRoadSpeed: 8, offRoadReverseSpeed: 4.5,
+  offRoadRolling: 1.6, offRoadDrag: 0.006, offRoadCoast: 2, offRoadSlowdown: 6,
   wheelbase: 2.76, mass: 1700, grip: 9.5, cornering: 10.5, // Wheelbase (m), tire and steering acceleration limits (m/s²).
   lock: 0.6, // rad: how far the front wheels turn
   // The angle between where a tire points and where it goes at which it grips most (rad), and what is left of its grip
@@ -72,20 +78,27 @@ const BICYCLE_DRIVE = {
   powerSpeed: 10.5, // Above 38 km/h, rider power limits acceleration.
   rolling: 0.1, drag: 0.004, coast: 0.45, brake: 10.5
 };
+const roadSurfaceCheck = typeof isOnRoad === 'function' ? isOnRoad : typeof onRoad === 'function' ? onRoad : null;
 
-function driveSpeed(speed, throttle, dt, drive) {
+function driveSpeed(speed, throttle, dt, drive, offRoad = false) {
   // Turning can project tiny sideways motion back into speed after braking to zero.
   // Treat a crawl as stopped when changing direction, so this cannot hold the brakes forever.
   if (speed * throttle < 0 && Math.abs(speed) < 0.05) speed = 0;
   const braking = speed * throttle < 0;
   const magnitude = Math.abs(speed);
+  const rolling = offRoad ? (drive.offRoadRolling ?? drive.rolling) : drive.rolling;
+  const drag = offRoad ? (drive.offRoadDrag ?? drive.drag) : drive.drag;
+  const coast = offRoad ? (drive.offRoadCoast ?? drive.coast) : drive.coast;
+  const limit = offRoad
+    ? (throttle < 0 ? (drive.offRoadReverseSpeed ?? drive.reverseSpeed) : (drive.offRoadSpeed ?? drive.speed))
+    : (throttle < 0 ? drive.reverseSpeed : drive.speed);
   // Extra resistance on release gives a stronger slowdown while coasting.
-  const deceleration = drive.rolling + (!throttle ? drive.coast : braking ? Math.abs(throttle) * drive.brake : 0);
+  let deceleration = rolling + (!throttle ? coast : braking ? Math.abs(throttle) * drive.brake : 0);
+  // Rough ground pulls a car back down to its off-road pace even if it enters too fast.
+  if (offRoad && magnitude > limit) deceleration += drive.offRoadSlowdown ?? 0;
   // Constant rolling resistance and quadratic air drag, without crossing zero or large-dt instability.
-  const coasting = Math.max(0, magnitude - deceleration * dt) / (1 + drive.drag * magnitude * dt);
+  const coasting = Math.max(0, magnitude - deceleration * dt) / (1 + drag * magnitude * dt);
   if (!throttle || braking) return Math.sign(speed) * coasting;
-
-  const limit = throttle < 0 ? drive.reverseSpeed : drive.speed;
   let acceleration = drive.acceleration;
   if (drive.powerSpeed) acceleration *= drive.powerSpeed / Math.max(drive.powerSpeed, magnitude);
   // Collision momentum above the powered limit decays naturally instead of being clamped.
@@ -111,7 +124,8 @@ function collisionBody(mode, radius, heading, margin = 0) {
 // Movement and teleports share exact footprint checks after rejecting distant bounds.
 // Walking/cycling/flying use circles; cars use oriented rectangles.
 function buildingContact(c, x, y, z, body, contact) {
-  if (y + body.bottom >= c.maxY || y + body.top <= (c.minY ?? 0)) return false;
+  const minY = c.minY ?? terrainHeightAt(x, z);
+  if (y + body.bottom >= (c.maxY ?? Infinity) || y + body.top <= minY) return false;
   if (x + body.extX <= c.minX || x - body.extX >= c.maxX || z + body.extZ <= c.minZ || z - body.extZ >= c.maxZ) return false;
   if (c.polygon) return polygonContact(c.polygon, x, z, body, contact);
   const o = c.obb;
@@ -166,27 +180,19 @@ function createTaxiDoorDecalTexture() {
   c.width = 256;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffbe14';
+  // White Galician cab body with green TAXI lettering
+  ctx.fillStyle = '#f4f6f8';
   ctx.fillRect(0, 0, 256, 128);
-  // Black T&LC circle emblem
-  ctx.fillStyle = '#111317';
-  ctx.beginPath();
-  ctx.arc(58, 64, 42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffbe14';
-  ctx.font = '900 32px Inter, Arial, sans-serif';
+  ctx.fillStyle = '#148a3d';
+  ctx.fillRect(0, 116, 256, 12);
+  ctx.fillStyle = '#0e7a35';
+  ctx.font = '900 56px Inter, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('T', 58, 66);
-  // NYC TAXI typography & Fare Rate
-  ctx.fillStyle = '#111317';
-  ctx.textAlign = 'left';
-  ctx.font = '900 26px Inter, Arial, sans-serif';
-  ctx.fillText('NYC TAXI', 112, 42);
-  ctx.font = '700 15px JetBrains Mono, monospace';
-  ctx.fillText('7Y48 · MEDALLION', 112, 68);
-  ctx.font = '600 13px Inter, Arial, sans-serif';
-  ctx.fillText('$3.00 INITIAL FARE', 112, 90);
+  ctx.fillText('TAXI', 128, 48);
+  ctx.fillStyle = '#187a3c';
+  ctx.font = '700 16px Inter, Arial, sans-serif';
+  ctx.fillText('PONTEAREAS · GALICIA', 128, 94);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   // The decals are mostly seen at grazing angles from the chase camera
@@ -194,24 +200,24 @@ function createTaxiDoorDecalTexture() {
   return tex;
 }
 
-function createNYLicensePlateTexture() {
+function createGalicianLicensePlateTexture() {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffb81c';
+  // Spanish/Galician plate: white field, blue EU strip on the left, black registration
+  ctx.fillStyle = '#f4f6f8';
   ctx.fillRect(0, 0, 256, 128);
-  ctx.fillStyle = '#0d2244';
-  ctx.fillRect(6, 6, 244, 24);
-  ctx.fillStyle = '#ffb81c';
-  ctx.font = '800 15px Inter, Arial, sans-serif';
+  ctx.fillStyle = '#1d4a9c';
+  ctx.fillRect(0, 0, 46, 128);
+  ctx.fillStyle = '#ffd84a';
+  ctx.font = '900 20px Inter, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('NEW YORK', 128, 23);
-  ctx.fillStyle = '#0d2244';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('E', 23, 68);
+  ctx.fillStyle = '#14171b';
   ctx.font = '900 48px JetBrains Mono, monospace';
-  ctx.fillText('7Y48', 128, 82); // the cab's medallion number: a digit, a letter & two digits
-  ctx.font = '700 13px Inter, Arial, sans-serif';
-  ctx.fillText('NYC T&LC', 128, 114);
+  ctx.fillText('4821 KDR', 151, 68, 198);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
@@ -219,9 +225,10 @@ function createNYLicensePlateTexture() {
 }
 
 class ThirdPersonControllerManager {
-  constructor(scene, colliders = []) {
+  constructor(scene, colliders = [], roadNetwork = null) {
     this.scene = scene;
     this.colliders = colliders;
+    this.roadNetwork = roadNetwork;
     this._colliderCells = null; // built on first use, see nearColliders()
     this.activeMode = 'car'; // 'person' | 'car' | 'cyclist' | 'helicopter'
 
@@ -241,6 +248,9 @@ class ThirdPersonControllerManager {
       helicopter: this.createHelicopterEntity()
     };
 
+    for (const [mode, ent] of Object.entries(this.entities)) {
+      if (mode !== 'helicopter') ent.position.y = this.getGroundHeight(ent.position.x, ent.position.z, mode);
+    }
     Object.values(this.entities).forEach((ent) => {
       if (ent.mesh) {
         ent.mesh.traverse((child) => {
@@ -355,7 +365,6 @@ class ThirdPersonControllerManager {
     this.activeMode = mode;
     const active = this.entities[mode];
     if (active.mesh) active.mesh.visible = true;
-    if (active.helmet) active.helmet.visible = true;
     if (mode === 'person') active._charHidden = false;
     else if (mode === 'cyclist') {
       active._riderHidden = false;
@@ -374,7 +383,9 @@ class ThirdPersonControllerManager {
     this.resetInput();
     if (!Number.isFinite(heading)) heading = ent.heading;
     const heli = this.activeMode === 'helicopter';
-    const altitude = heli ? Math.max(0.25, Math.min(380, savedAltitude ?? Math.max(92, ent.position.y))) : 0;
+    const terrain = terrainHeightAt(x, z);
+    const altitude = heli ? Math.max(terrain + 0.25, Math.min(terrain + 380,
+      savedAltitude ?? Math.max(terrain + 92, ent.position.y))) : 0;
     const destination = this.findTeleportPosition(x, z, heading, altitude);
     if (destination) {
       ent.position.x = destination.x;
@@ -417,7 +428,6 @@ class ThirdPersonControllerManager {
       ent._brakeHold = 0;
       ent._riderHidden = false;
       ent._posedX = NaN;
-      if (ent.helmet) ent.helmet.visible = true;
     } else if (heli) {
       ent.verticalSpeed = ent.pitchAngle = ent.rollAngle = 0;
       ent.tiltPivot.rotation.x = ent.tiltPivot.rotation.z = 0;
@@ -491,7 +501,7 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 1. PERSON (SKINNED NYC PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
+  // 1. PERSON (SKINNED PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
   // =========================================================================
   createPersonEntity() {
     const root = new THREE.Group();
@@ -519,9 +529,9 @@ class ThirdPersonControllerManager {
       shadow: pedShadow,
       crowd,
       rig,
-      position: new THREE.Vector3(-11.6, ISLAND_BOUNDS.sidewalkHeight, SPAWN_Z + 12),
-      prevX: -11.6,
-      prevZ: SPAWN_Z + 12,
+      position: new THREE.Vector3(SPAWN_X, terrainHeightAt(SPAWN_X, SPAWN_Z) + ISLAND_BOUNDS.sidewalkHeight, SPAWN_Z),
+      prevX: SPAWN_X,
+      prevZ: SPAWN_Z,
       heading: 0,
       speed: 0,
       verticalVel: 0,
@@ -534,7 +544,7 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 2. CAR (3D LOFTED SCULPTED NYC MEDALLION YELLOW TAXI SEDAN)
+  // 2. CAR (3D LOFTED SCULPTED WHITE GALICIAN TAXI SEDAN WITH GREEN ROOF LIGHT)
   // =========================================================================
   createCarEntity() {
     const root = new THREE.Group();
@@ -544,7 +554,7 @@ class ThirdPersonControllerManager {
     root.add(chassisPivot);
 
     const spec = BODY_SPECS.taxi;
-    const taxiLoftMat = createLoftedCarMaterial(spec, 0xffbe14);
+    const taxiLoftMat = createLoftedCarMaterial(spec, 0xf4f6f8);
 
     // 1. 3D Lofted Taxi Body + Curved Windscreens + Crowned Roof + Side Mirrors + Roof Sign
     const carBodyGeo = buildCarGeometry(spec, false);
@@ -553,7 +563,7 @@ class ThirdPersonControllerManager {
     carBodyMesh.receiveShadow = true;
     chassisPivot.add(carBodyMesh);
 
-    // 2. Authentic NYC Taxi Side Door T&LC Medallion & Fare Tariff Emblem Decals, hugging the curved front doors
+    // 2. Galician Taxi Side Door TAXI & Ponteareas Emblem Decals, hugging the curved front doors
     const doorDecalTex = createTaxiDoorDecalTexture();
     const doorDecalMat = new THREE.MeshStandardNodeMaterial({
       map: doorDecalTex,
@@ -569,12 +579,12 @@ class ThirdPersonControllerManager {
       chassisPivot.add(decal);
     }
 
-    // 3. High-Detail NY Empire Gold License Plates on the raked bumpers, tilted to follow the fascias
-    const nyPlateTex = createNYLicensePlateTexture();
-    const nyPlateMat = new THREE.MeshStandardNodeMaterial({ map: nyPlateTex, roughness: 0.28 });
+    // 3. Spanish/Galician License Plates on the raked bumpers, tilted to follow the fascias
+    const glPlateTex = createGalicianLicensePlateTexture();
+    const glPlateMat = new THREE.MeshStandardNodeMaterial({ map: glPlateTex, roughness: 0.28 });
     for (const front of [true, false]) {
       const y = spec.plates[front ? 0 : 1];
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.008), nyPlateMat);
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.008), glPlateMat);
       plate.position.set(0, y, carTipZ(spec, y, front) + (front ? 0.003 : -0.003));
       plate.rotation.x = Math.atan((carTipZ(spec, y + 0.07, front) - carTipZ(spec, y - 0.07, front)) / 0.14);
       chassisPivot.add(plate);
@@ -626,16 +636,16 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'car',
-      label: 'NYC Yellow Taxi',
+      label: 'Ponteareas Taxi',
       mesh: root,
       chassisPivot,
       carState,
       headLights,
       wheels,
       wheelBlur: taxiWheelMat.userData.wheelBlur,
-      position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
-      prevX: 3.6,
-      prevZ: SPAWN_Z + 12,
+      position: new THREE.Vector3(SPAWN_X + 4, terrainHeightAt(SPAWN_X + 4, SPAWN_Z + 4), SPAWN_Z + 4),
+      prevX: SPAWN_X + 4,
+      prevZ: SPAWN_Z + 4,
       heading: 0,
       speed: 0,
       vx: 0,
@@ -663,13 +673,6 @@ class ThirdPersonControllerManager {
 
     const leanPivot = new THREE.Group();
     root.add(leanPivot);
-
-    const helmetMat = new THREE.MeshStandardNodeMaterial({
-      color: 0xf4f7fb,
-      emissive: 0x181c22,
-      roughness: 0.22,
-      metalness: 0.25
-    });
 
     // Where the rider sits, holds on & pedals
     const bikeFrame = {
@@ -702,15 +705,10 @@ class ThirdPersonControllerManager {
     });
     leanPivot.add(crankPivot);
 
-    // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals; the
-    // helmet rides on its head
+    // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals
     const riderCrowd = new PersonCrowd(1, { farDistance: Infinity });
     riderCrowd.meshes.forEach((m) => this.scene.add(m));
     const riderRig = new PersonRig({ seed: 12.8, scale: 1.0, girth: 0.97, hair: 0.1 });
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), helmetMat);
-    helmet.scale.set(0.95, 0.68, 1.28);
-    this.scene.add(helmet);
-
     const bikeShadowGeo = new THREE.PlaneGeometry(0.85, 2.25);
     bikeShadowGeo.rotateX(-Math.PI * 0.5);
     const bikeShadow = new THREE.Mesh(bikeShadowGeo, createContactShadowMaterial());
@@ -727,7 +725,7 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'cyclist',
-      label: 'NYC Bike Lane Cyclist',
+      label: 'Cyclist',
       mesh: root,
       leanPivot,
       frontWheel,
@@ -737,9 +735,8 @@ class ThirdPersonControllerManager {
       bikeFrame,
       riderCrowd,
       riderRig,
-      helmet,
       headLight,
-      position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
+      position: new THREE.Vector3(SPAWN_X + 6, terrainHeightAt(SPAWN_X + 6, SPAWN_Z - 6), SPAWN_Z - 6),
       heading: 0,
       speed: 0,
       leanAngle: 0,
@@ -751,7 +748,7 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 4. HELICOPTER (3D LOFTED MANHATTAN SIGHTSEEING TWIN-TURBINE CHOPPER)
+  // 4. HELICOPTER (3D LOFTED SIGHTSEEING TWIN-TURBINE CHOPPER)
   // =========================================================================
   createHelicopterEntity() {
     const root = new THREE.Group();
@@ -821,7 +818,7 @@ class ThirdPersonControllerManager {
       tailRotorPivot,
       mainRotorDisc,
       tailRotorDisc,
-      position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
+      position: new THREE.Vector3(SPAWN_X - 20, terrainHeightAt(SPAWN_X - 20, SPAWN_Z - 20) + 96, SPAWN_Z - 20),
       heading: 0.62,
       speed: 0,
       verticalSpeed: 0,
@@ -833,6 +830,21 @@ class ThirdPersonControllerManager {
     };
   }
 
+  setRoadNetwork(network) {
+    this.roadNetwork = network || null;
+  }
+
+  // Drivable road test, from the traffic network when supplied or the road map in city-config.js
+  isPointOnRoad(x, z) {
+    const network = this.roadNetwork;
+    const netCheck = network && (network.isOnRoad || network.onRoad);
+    if (typeof netCheck === 'function') return !!netCheck.call(network, x, z);
+    const local = this.roadCheck || this.roadPredicate || this.isOnRoad;
+    if (typeof local === 'function') return !!local.call(this, x, z);
+    if (roadSurfaceCheck) return !!roadSurfaceCheck(x, z);
+    return true;
+  }
+
   // On a raised curb island (city-config.js BLOCKS: the real blocks, malls & plazas), not in a park
   isPointOnSidewalk(x, z) {
     const b = blockAt(x, z);
@@ -840,20 +852,21 @@ class ThirdPersonControllerManager {
   }
 
   getGroundHeight(x, z, mode = 'person') {
-    // Inside Central Park (5th Ave to Central Park West, 59th St to 110th St)
+    const terrain = terrainHeightAt(x, z);
+    // Raised park lawn (city-config.js CENTRAL_PARK_BOUNDS)
     const cp = CENTRAL_PARK_BOUNDS;
     if (x > cp.minX && x < cp.maxX && z > cp.minZ && z < cp.maxZ) {
-      return 1.24;
+      return terrain + 1.24;
     }
-    // Inside Bryant Park's Great Lawn (west of the New York Public Library, 40th-42nd St)
+    // A raised landmark lawn (js/landmarks.js)
     const lawn = bryantParkLawn;
     if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
-      return lawn.top;
+      return terrain + lawn.top;
     }
-    if (mode !== 'helicopter') {
-      return this.isPointOnSidewalk(x, z) ? ISLAND_BOUNDS.sidewalkHeight : 0.0;
+    if (mode === 'person') {
+      return terrain + (this.isPointOnSidewalk(x, z) ? ISLAND_BOUNDS.sidewalkHeight : 0.0);
     }
-    return 0.0;
+    return terrain;
   }
 
   // Static colliders within `r` of (x, z), kept in their original order and indexed once into 48 m cells.
@@ -1005,7 +1018,7 @@ class ThirdPersonControllerManager {
 
   // Pose the skinned characters once every entity has moved: the pedestrian's rig walks (or runs, turns, jumps) it to
   // where it now is, planting its feet on the ground; the cyclist sits on the bike, hands on the grips, feet on the
-  // pedals, helmet on its head
+  // pedals
   poseCharacters(dt, focusPos = null) {
     const focus = focusPos || this.getActiveEntity()?.position;
     const maxDistSq = 320 * 320;
@@ -1045,7 +1058,6 @@ class ThirdPersonControllerManager {
       const dx = focus ? b.position.x - focus.x : 0;
       const dz = focus ? b.position.z - focus.z : 0;
       if (this.activeMode === 'cyclist' || dx * dx + dz * dz <= maxDistSq) {
-        if (b.helmet) b.helmet.visible = true;
         const moved =
           this.activeMode === 'cyclist' ||
           b._riderHidden ||
@@ -1061,8 +1073,6 @@ class ThirdPersonControllerManager {
           b.riderCrowd.begin();
           b.riderCrowd.add(b.riderRig, 0);
           b.riderCrowd.end();
-          b.helmet.quaternion.copy(b.riderRig.headQuaternion);
-          b.helmet.position.set(0, 0.175, -0.012).applyQuaternion(b.helmet.quaternion).add(b.riderRig.headPosition);
           b._posedX = b.position.x;
           b._posedY = b.position.y;
           b._posedZ = b.position.z;
@@ -1074,7 +1084,6 @@ class ThirdPersonControllerManager {
         b.riderCrowd.begin();
         b.riderCrowd.end();
         if (b.riderCrowd.updates > 2) {
-          if (b.helmet) b.helmet.visible = false;
           b._riderHidden = true;
           b._posedX = NaN;
         }
@@ -1121,7 +1130,15 @@ class ThirdPersonControllerManager {
     for (const key of Object.keys(this.entities)) {
       const e = this.entities[key];
       e.mesh.position.copy(e.position);
-      e.mesh.rotation.y = e.heading;
+      if (e.type === 'car') {
+        const tilt = terrainTiltAt(e.position.x, e.position.z, e.heading, CAR_DRIVE.wheelbase * 0.5, 0.86);
+        e.mesh.rotation.set(tilt.pitch, e.heading, tilt.roll, 'YXZ');
+      } else if (e.type === 'cyclist') {
+        const tilt = terrainTiltAt(e.position.x, e.position.z, e.heading, 0.58, 0.25);
+        e.mesh.rotation.set(tilt.pitch * 0.7, e.heading, tilt.roll * 0.7, 'YXZ');
+      } else {
+        e.mesh.rotation.set(0, e.heading, 0, 'YXZ');
+      }
     }
 
     // Modulate clustered vehicle & bike lights by time of day (off during Midday & Golden Hour; fade in at Dusk & Night)
@@ -1235,6 +1252,7 @@ class ThirdPersonControllerManager {
     // Handbrake: the rear wheels lock, and slide
     const handbrake = +this.keys.up || 0;
     if (handbrake > 0.5 && throttle * c.speed >= 0) throttle = 0;
+    const offRoad = !this.isPointOnRoad(c.position.x, c.position.z);
     const half = CAR_DRIVE.wheelbase / 2; // the center of mass is halfway between the axles
     const { grip } = CAR_DRIVE;
     let skid = 0;
@@ -1249,9 +1267,10 @@ class ThirdPersonControllerManager {
       let sideways = vx * cos - vz * sin; // to the left
       let yaw = c.angularVel;
       const rolling = Math.abs(forward);
-      const speed = driveSpeed(forward, throttle, step, CAR_DRIVE);
+      const speed = driveSpeed(forward, throttle, step, CAR_DRIVE, offRoad);
       let acceleration = (speed - forward) / step;
-      const drag = CAR_DRIVE.drag * forward * rolling; // (air resistance does not use the tires' grip)
+      const dragCoeff = offRoad ? CAR_DRIVE.offRoadDrag : CAR_DRIVE.drag;
+      const drag = dragCoeff * forward * rolling; // (air resistance does not use the tires' grip)
       const slowing = acceleration * forward < 0;
 
       // Steering: full lock at parking speeds, at road speeds as much as turns the car at the limit of its grip (the
@@ -1483,10 +1502,11 @@ class ThirdPersonControllerManager {
     h.position.z += Math.cos(h.heading) * h.speed * dt;
     h.position.y += h.verticalSpeed * dt;
 
-    if (h.position.y < 0.25) {
-      this.reportCollision(h, groundCollider, 'ground', h.position.x, 0.25, h.position.z, 0, 1, 0, -h.verticalSpeed);
+    const groundY = terrainHeightAt(h.position.x, h.position.z);
+    if (h.position.y < groundY + 0.25) {
+      this.reportCollision(h, groundCollider, 'ground', h.position.x, groundY + 0.25, h.position.z, 0, 1, 0, -h.verticalSpeed);
     }
-    h.position.y = Math.max(0.25, Math.min(380, h.position.y));
+    h.position.y = Math.max(groundY + 0.25, Math.min(groundY + 380, h.position.y));
     this.resolveHorizontalCollision(h.position, 4.5, null, h);
 
     const targetPitch = (h.speed / maxHorizSpeed) * 0.24;

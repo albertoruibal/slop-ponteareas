@@ -150,7 +150,7 @@ function populationContext() {
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)),
     hasView: true, camX: 0, camY: 10, camZ: 0, visible: () => true,
-    focusX: 0, focusZ: 0, player: { active: false },
+    focusX: 0, focusZ: 0, player: { active: false }, terrainHeightAt: () => 0,
     clock: 0,
     VEHICLE_SPAWN_DISTANCE: 250, PED_SPAWN_DISTANCE: 150, NEAR_RADIUS: 350, PED_AVOID_INTERVAL: 0.12,
     nearEdges: [], nearSignals: [], track: {}, KERB: 1.6, QUEUE_GAP: 0.62,
@@ -222,6 +222,7 @@ assert.ok(avoidConsts.every(Boolean), 'dodging constants are present');
 
 function dodgeHarness({ road = (x) => Math.abs(x) <= 6.65, others = [] } = {}) {
   const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, connector() {}, curvePoint() {},
+    terrainHeightAt: () => 0,
     network: { isRoadClear: (x, z) => road(x, z) }, pedestrianSystem: { fallen: [] }, LOOKAHEAD: 70, phaseOf: () => 'green',
     ahead: () => null };
   context.moving = (o) => o === context.player ? !context.standing() : false;
@@ -372,7 +373,7 @@ function steeringHarness() {
   const consts = ['CAR_DRIVER', 'BUS_DRIVER', 'SPIN_FRICTION'].map((name) => source.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0])
     .concat(['bendA', 'bendB', 'at'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
   assert.ok(consts.every(Boolean), 'steering constants are present');
-  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {} };
+  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {}, terrainHeightAt: () => 0 };
   vm.runInNewContext(consts.join('\n').replace(/^\s*const /gm, 'var '), context);
   for (const name of ['steer', 'previewPoint', 'lanePoint', 'pathPoint', 'locate']) {
     context[name] = trafficFunction(name, context);

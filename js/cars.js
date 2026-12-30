@@ -54,7 +54,7 @@ import { part, mirrorSection, roundedRectShape, roundedBox } from './vehicles.js
 // (monotone cubic splines) plus elliptical roundings into the nose and tail: rounded plan-view corners, a hood that
 // rolls down into the fascia, a tucked-in sill, crowned hood & deck, fender flares and circular wheel arches. A second,
 // open loft sits on the belt line as the glasshouse (raked windshield & backlight, tumblehome side glass, crowned roof
-// with rounded rails). All the detail (glass, seals, pillars, lamps, grilles, plates, door seams, NYPD & taxi liveries,
+// with rounded rails). All the detail (glass, seals, pillars, lamps, grilles, plates, door seams, police & taxi liveries,
 // brake lights & turn signals) is painted by one TSL material from object-space position & normal, so each body type
 // stays a single instanced draw call.
 const CAR_PARTS = {
@@ -208,10 +208,10 @@ const BODY_SPECS = {
     privacyGlass: true // tinted glass behind the B-pillar
   }
 };
-// NYC yellow cab: a full-size sedan of the Crown Victoria years, the cab New York is known for. Long & rounded: a level
+// Galician taxi: a full-size white sedan of the Crown Victoria years, as Ponteareas cabs run it. Long & rounded: a level
 // belt, a glasshouse with a thick C-pillar, a long trunk rolling over into a tall tail. Behind: tall lamps at
 // the corners (stepped red optics over amber turn signals) either side of a gloss-black panel across the trunk lid
-// holding the plate & the reverse lamps; a chrome strip under them all; an emblem & an amber trouble light above; a big
+// holding the plate & the reverse lamps; a chrome strip under them all; an emblem above; a big
 // body-coloured bumper with a rub strip; twin exhausts. In front: an upright face with wide clear reflector lamps
 // (amber at the corners) either side of a chrome-framed mesh grille, a black slot in the bumper.
 BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
@@ -258,7 +258,6 @@ BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
     reverse: [[0.172, 0.706], [0.252, 0.706], [0.31, 0.842], [0.172, 0.842]], // reverse lamps either side of the plate
     chromeStrip: [0.65, 0.694], // bottom, top; it runs round the corners under the lamps
     emblem: [0.888, 0.058, 0.021],
-    beacon: [0.3, 0.888, 0.03], // the amber trouble light: x, y, radius
     badges: [[-0.4, 0.886, 0.085, 0.012, 0]],
     crease: [0.6, 0.44],
     diffuser: 0.392, // the shadowed lip under the bumper, the exhausts poking out of it
@@ -1140,39 +1139,26 @@ function buildRoofRails(spec) {
   return list;
 }
 
-// NYC cab roof topper, as the Crown Victoria cabs carried it: a long sign along the roof on a rail, tapering towards its
-// rounded top, an ad on either side and the cab's medallion number lit on either end (taxiTopperTexture)
-const TOPPER = { length: 1.06, base: 0.12, top: 0.08, height: 0.33, lift: 0.05 };
+// Galician taxi roof light: a small green TAXI sign on a short rail, set to the left (+x) side of the roof, lit
+// from within (taxiTopperTexture)
+const TOPPER = { halfW: 0.15, depth: 0.12, height: 0.11, lift: 0.03 };
 function taxiSignPlacement(spec) {
   const L = carLayout(spec);
   const cab = spec.cabin;
   const z = lerp(cab.roofFront, cab.roofRear, 0.45);
   const c = L.cabin(z);
-  return { z, y: c.railY + c.h };
+  // Inset from the roof rail on the driver's (left, +x) side, sitting on the crowned roof there
+  const x = c.railX - TOPPER.halfW - 0.06;
+  return { x, z, y: L.cabinTop(c, x) };
 }
 
 function buildTaxiSign(spec) {
-  const { z, y } = taxiSignPlacement(spec);
-  const { length, base, top, height, lift } = TOPPER;
-  const shape = new THREE.Shape();
-  const r = 0.035;
-  shape.moveTo(-base, 0);
-  shape.lineTo(base, 0);
-  shape.lineTo(top, height - r);
-  shape.quadraticCurveTo(top, height, top - r, height);
-  shape.lineTo(-top + r, height);
-  shape.quadraticCurveTo(-top, height, -top, height - r);
-  shape.lineTo(-base, 0);
-  const bevel = 0.014;
-  const sign = new THREE.ExtrudeGeometry(shape, {
-    depth: length - 2 * bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 3
-  }).translate(0, y + lift, z - length / 2 + bevel);
-  const rail = new THREE.BoxGeometry(0.16, lift + 0.01, length * 0.82).translate(0, y + lift / 2 - 0.005, z);
+  const { x, z, y } = taxiSignPlacement(spec);
+  const { halfW, depth, height, lift } = TOPPER;
+  const sign = roundedBox(halfW, height / 2, depth, 0.03, 0.01)
+    .translate(x, y + lift + height / 2, z);
+  const rail = new THREE.BoxGeometry(halfW * 1.75, lift + 0.01, depth * 0.9)
+    .translate(x, y + lift / 2 - 0.005, z);
   return [part(sign, CAR_PARTS.SIGN), part(rail, CAR_PARTS.TRIM)];
 }
 
@@ -1228,14 +1214,14 @@ function buildCarProxyGeometry(spec) {
     }
   }
   if (spec.sign) {
-    const { z, y } = taxiSignPlacement(spec);
-    const box = new THREE.BoxGeometry(TOPPER.base + TOPPER.top, TOPPER.height, TOPPER.length);
-    parts.push(part(box.translate(0, y + TOPPER.lift + TOPPER.height / 2, z), CAR_PARTS.SIGN));
+    const { x, z, y } = taxiSignPlacement(spec);
+    const box = new THREE.BoxGeometry(TOPPER.halfW * 2, TOPPER.height, TOPPER.depth);
+    parts.push(part(box.translate(x, y + TOPPER.lift + TOPPER.height / 2, z), CAR_PARTS.SIGN));
   }
   return mergeGeometries(parts);
 }
 
-// NYPD roof light bar (red on the -x half, blue on the +x half) for a body spec's roof, lit by createLightbarMaterial
+// Police roof light bar (red on the -x half, blue on the +x half) for a body spec's roof, lit by createLightbarMaterial
 function buildLightbarGeometry(spec = BODY_SPECS.sedan) {
   const L = carLayout(spec);
   const cab = spec.cabin;
@@ -1252,7 +1238,7 @@ function buildLightbarGeometry(spec = BODY_SPECS.sedan) {
 
 let _lightbarMat = null;
 
-// Light bar lenses: NYPD red (-x), blue (+x) & centre white takedown LED pods flashing in alternation per cruiser
+// Light bar lenses: red (-x), blue (+x) & centre white takedown LED pods flashing in alternation per cruiser
 function createLightbarMaterial() {
   if (_lightbarMat) return _lightbarMat;
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.12, metalness: 0.25 });
@@ -1531,7 +1517,7 @@ function pickColor(hexArray, t) {
 
 // Packs per-instance style fields into carState.w (livery 0..7, metallic 0..1, trim 0..3, wheelStyle 0..3, and a
 // per-car seed 0..255 that dresses the cabin & its occupants). Livery 1 with default options encodes to 1, keeping
-// existing NYPD carState.w = 1 checks compatible.
+// existing police carState.w = 1 checks compatible.
 function carStyleCode({ livery = 0, metallic = 0, trim = 0, wheel = 0, seed = 0 } = {}) {
   return (livery & 7) + ((metallic & 1) << 3) + ((trim & 3) << 4) + ((wheel & 3) << 6) + ((seed & 255) << 8);
 }
@@ -1723,24 +1709,41 @@ function createCarWheelMaterial({ instanced = false, style = 0, wheelRadius = BO
   return mat;
 }
 
-// One small generated atlas serves every rear plate (3 Empire Gold + 1 Excelsior White), with mipmaps for distant traffic.
+// One small generated atlas serves every rear plate, with mipmaps for distant traffic.
 function carPlateTexture() {
   if (_carPlateTexture) return _carPlateTexture;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 320;
   const ctx = canvas.getContext('2d');
-  // Top to bottom: plate variants 4 .. 0 (the texture is flipped): a yellow cab's medallion plate (the medallion
-  // number: a digit, a letter & two digits), a for-hire vehicle's T plate, three passenger plates
+  // Top to bottom: plate variants 4 .. 0 (the texture is flipped): a Galician/Spanish taxi plate, a for-hire
+  // vehicle plate, and three passenger plates
   const rows = [
-    { bg: '#f0b416', bar: '#14233c', fg: '#14233c', label: '5J22', footer: 'NYC TAXI' },
+    { style: 'es', bg: '#f2f4f7', bar: '#1d4a9c', fg: '#14171b', label: '4821 KDR', footer: 'ESPAÑA' },
     { bg: '#f0b416', bar: '#14233c', fg: '#14233c', label: 'T748219C' },
     { bg: '#f2b718', bar: '#14233c', fg: '#14233c', label: 'HXL-2506' },
     { bg: '#e8edf2', bar: '#162b4c', fg: '#162b4c', label: 'JTR-8319' },
     { bg: '#f2b718', bar: '#14233c', fg: '#14233c', label: 'KBM-4728' }
   ];
-  rows.forEach(({ bg, bar, fg, label, footer }, row) => {
+  rows.forEach(({ style, bg, bar, fg, label, footer }, row) => {
     const y0 = row * 64;
+    if (style === 'es') {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, y0, 128, 64);
+      ctx.fillStyle = bar;
+      ctx.fillRect(0, y0, 20, 64);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('E', 10, y0 + 32);
+      ctx.fillStyle = fg;
+      ctx.font = 'bold 19px monospace';
+      ctx.fillText(label, 73, y0 + 27, 100);
+      ctx.font = 'bold 8px sans-serif';
+      ctx.fillText(footer, 73, y0 + 50);
+      return;
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, y0, 128, 64);
     ctx.fillStyle = bar;
@@ -1750,7 +1753,7 @@ function carPlateTexture() {
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('NEW YORK', 64, y0 + 7);
+    ctx.fillText('GALICIA', 64, y0 + 7);
     ctx.fillStyle = fg;
     ctx.font = footer ? 'bold 26px monospace' : 'bold 21px monospace';
     ctx.fillText(label, 64, y0 + 34);
@@ -1784,62 +1787,23 @@ function carBadgeTexture() {
   return _carBadgeTexture;
 }
 
-// The roof toppers' faces, five 128 px rows top to bottom: the medallion numbers lit on the ends (traffic cabs' 5J22,
-// the player's 7Y48), then four ads for the sides, for brands as made up as the billboards'
-const TOPPER_ADS = 4;
+// Galician taxi roof light face: a bright green lit panel with dark TAXI lettering
 function taxiTopperTexture() {
   if (_taxiTopperTexture) return _taxiTopperTexture;
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 128 * (1 + TOPPER_ADS);
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
-  const text = (str, x, y, font, fill, maxWidth = 480) => {
-    ctx.font = font;
-    ctx.fillStyle = fill;
-    ctx.fillText(str, x, y, maxWidth);
-  };
+  ctx.fillStyle = '#1fd45f';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#0b7a35';
+  ctx.fillRect(0, 0, 512, 10);
+  ctx.fillRect(0, 118, 512, 10);
+  ctx.fillStyle = '#f4fff7';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  // medallion numbers: black on the lit panel
-  ['5J22', '7Y48'].forEach((number, i) => {
-    ctx.fillStyle = '#fff3c4';
-    ctx.fillRect(i * 256, 0, 256, 128);
-    text(number, i * 256 + 128, 70, 'bold 92px sans-serif', '#15171a', 236);
-  });
-  const row = (i) => 128 * (1 + i);
-  // Gotham Cola: a white wave on red
-  ctx.fillStyle = '#c8102e';
-  ctx.fillRect(0, row(0), 512, 128);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, row(0) + 96, 512, 10);
-  text('Gotham Cola', 256, row(0) + 52, 'italic bold 64px serif', '#ffffff');
-  text('ICE COLD · TASTE THE SKYLINE', 256, row(0) + 114, 'bold 14px sans-serif', '#c8102e');
-  // CHRONO GENÈVE: gold on black, framed
-  ctx.fillStyle = '#0d0d0f';
-  ctx.fillRect(0, row(1), 512, 128);
-  ctx.fillStyle = '#b8954a';
-  ctx.fillRect(10, row(1) + 10, 492, 3);
-  ctx.fillRect(10, row(1) + 115, 492, 3);
-  text('CHRONO GENÈVE', 256, row(1) + 58, '600 50px serif', '#d9b866');
-  text('FIFTH AVENUE FLAGSHIP', 256, row(1) + 96, '500 17px sans-serif', '#b8954a');
-  // a show: gold on deep purple
-  ctx.fillStyle = '#2a0f45';
-  ctx.fillRect(0, row(2), 512, 128);
-  ctx.fillStyle = '#4a1d72';
-  ctx.fillRect(0, row(2) + 84, 512, 44);
-  text('THE GILDED HOUR', 256, row(2) + 46, 'bold 54px serif', '#f2c75c');
-  text('NOW ON BROADWAY', 256, row(2) + 106, 'bold 24px sans-serif', '#ffffff');
-  // skyline tours: white on sky blue over a skyline
-  ctx.fillStyle = '#1f8fd6';
-  ctx.fillRect(0, row(3), 512, 128);
-  ctx.fillStyle = '#0f5f9a';
-  for (let x = 0, k = 0; x < 512; k++) {
-    const w = 18 + ((k * 37) % 23), h = 22 + ((k * 53) % 46);
-    ctx.fillRect(x, row(3) + 128 - h, w - 3, h);
-    x += w;
-  }
-  text('SKYLINE TOURS', 256, row(3) + 44, 'bold 56px sans-serif', '#ffffff');
-  text('SEE NEW YORK FROM THE TOP', 256, row(3) + 84, 'bold 20px sans-serif', '#ffe680');
+  ctx.font = '900 88px Inter, Arial, sans-serif';
+  ctx.fillText('TAXI', 256, 68, 430);
   _taxiTopperTexture = new THREE.CanvasTexture(canvas);
   _taxiTopperTexture.colorSpace = THREE.SRGBColorSpace;
   _taxiTopperTexture.anisotropy = 16;
@@ -1849,7 +1813,7 @@ function taxiTopperTexture() {
 /**
  * Creates the TSL material for lofted vehicles.
  * Instanced traffic reads the per-instance `paintColor` (vec3) and `carState` (vec4: brake, left (+x) & right (-x)
- * turn signal, style/livery code from `carStyleCode` where 1 = NYPD) attributes; with a fixed `fixedColorHex` (the
+ * turn signal, style/livery code from `carStyleCode` where 1 = police) attributes; with a fixed `fixedColorHex` (the
  * player's taxi, or fixed wheels) the state is the `material.userData.carState` uniform instead, with its fourth
  * component controlling reverse lights.
  * The colour, roughness, metalness & emissive come out of one function of per-part branches (a CarSurface struct),
@@ -2164,28 +2128,17 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   // Reverse lamps on the trunk lid either side of the plate (rear.reverse: the right one's outline): their outline's
   // distance & footprint
   const lidReverse = () => outline(spec.rear.reverse, 0.006);
-  // The taxi's roof topper: an ad in a frame on either side (by the cab's seed; the player's cab shows the show), its
-  // medallion number lit on either end, each read left to right from where it faces. One texture sample
-  // (taxiTopperTexture's rows), taken outside the part branches, shared by the colour & emissive graphs
+  // The Galician taxi roof light: a small green lit box on the left of the roof, TAXI lettered on its front and
+  // back faces, read left to right from where it faces. One texture sample (taxiTopperTexture), taken outside
+  // the part branches, shared by the colour & emissive graphs
   const topper = spec.sign ? (() => {
-    const { z: tz, y: ty } = taxiSignPlacement(spec);
+    const { x: tx, y: ty } = taxiSignPlacement(spec);
     const y0 = ty + TOPPER.lift;
-    const rel = p.z.sub(tz);
-    const side = smoothstep(0.6, 0.85, abs(n.x));
-    const end = smoothstep(0.6, 0.85, abs(n.z));
-    const halfLen = TOPPER.length / 2 - 0.05, v0 = y0 + 0.04, v1 = y0 + TOPPER.height - 0.05;
-    const su = float(0.5).sub(step(0.0, n.x).mul(2.0).sub(1.0).mul(rel).div(2 * halfLen));
-    const sv = p.y.sub(v0).div(v1 - v0);
-    const ew = 0.15, eh = 0.075, ec = y0 + TOPPER.height * 0.6;
-    const eu = float(0.5).add(step(0.0, n.z).mul(2.0).sub(1.0).mul(p.x).div(ew));
-    const ev = p.y.sub(ec).div(eh).add(0.5);
-    const rows = 1 + TOPPER_ADS;
-    const ad = fixed ? float(2.0) : floor(fract(floor(wCode.div(256.0).add(0.01)).mul(0.618034)).mul(TOPPER_ADS));
-    const sideUV = vec2(clamp(su, 0.01, 0.99), float(TOPPER_ADS - 1).sub(ad).add(clamp(sv, 0.02, 0.98)).div(rows));
-    const endUV = vec2(clamp(eu, 0.02, 0.98).add(fixed ? 1.0 : 0.0).mul(0.5), clamp(ev, 0.03, 0.97).add(TOPPER_ADS).div(rows));
-    const inSide = cov(abs(rel).sub(halfLen), fwZ).mul(cov(float(v0).sub(p.y), fwY)).mul(cov(p.y.sub(v1), fwY)).mul(side);
-    const inEnd = cov(abs(p.x).sub(ew / 2), fwX).mul(cov(abs(p.y.sub(ec)).sub(eh / 2), fwY)).mul(end);
-    return { y0, panel: max(inSide, inEnd), end: inEnd, col: texture(taxiTopperTexture(), mix(endUV, sideUV, step(end, side))).bias(cityUniforms.uMipBias).rgb };
+    const face = smoothstep(0.6, 0.85, abs(n.z));
+    const eu = float(0.5).add(step(0.0, n.z).mul(2.0).sub(1.0).mul(p.x.sub(tx)).div(TOPPER.halfW * 1.8));
+    const ev = p.y.sub(y0 + 0.01).div(TOPPER.height - 0.02);
+    const faceUV = vec2(clamp(eu, 0.012, 0.988), clamp(ev, 0.03, 0.97));
+    return { y0, end: face, panel: face, col: texture(taxiTopperTexture(), faceUV).bias(cityUniforms.uMipBias).rgb };
   })() : null;
   const chmslMask = (rearGlass) => spec.barnDoors
     ? rrect(vec2(p.x, p.y.sub(spec.barnDoors[1] + 0.055)), vec2(0.16, 0.015), 0.005, fwXY)
@@ -2620,8 +2573,10 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
           const letters = mix(float(0.4), smoothstep(0.15, 0.55, sin(p.z.mul(95.0))), fadeFine(fwZ))
             .mul(band(p.z.sub(doorMid), 0.1, fwZ))
             .mul(band(p.y.sub(0.66), 0.028, fwY));
-          const badgeFg = mix(color(0xffbe14), color(0xeaf4e6), isBoro).mul(ao);
-          bCol.assign(mix(mix(bCol, color(0x121417), badge), badgeFg, max(emblem, letters).mul(badge)));
+          const isTaxiSpec = float(spec.sign ? 1.0 : 0.0);
+          const badgeBg = mix(color(0x121417), color(0x0e8a3e), isTaxiSpec);
+          const badgeFg = mix(mix(color(0xffbe14), color(0xeaf4e6), isBoro), color(0xffffff), isTaxiSpec).mul(ao);
+          bCol.assign(mix(mix(bCol, badgeBg, badge), badgeFg, max(emblem, letters).mul(badge)));
         });
 
         const frontOfSlide = spec.slidingDoor ? smoothstep(spec.slidingDoor[0] + 0.02, spec.slidingDoor[0] + 0.06, p.z) : one;
@@ -2759,12 +2714,13 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         rough.assign(0.35);
         return;
       }
-      // white plastic round the panels, a little darker down by the rail
-      const shell = mix(color(0xb9bdc2), color(0xeef0f2), smoothstep(topper.y0, topper.y0 + 0.12, p.y));
+      // green lens all round the box, brighter up where the light shines through
+      const shell = mix(color(0x0d6b31), color(0x22c65e), smoothstep(topper.y0, topper.y0 + TOPPER.height, p.y));
       outCol.assign(mix(shell, topperCol, topper.panel));
-      rough.assign(mix(float(0.35), float(0.18), topper.panel));
-      // backlit: the ads glow faintly by day and brightly at night, the medallion number brighter still
-      emit.assign(topperCol.mul(topper.panel.mul(nightHeadlamp.mul(0.9).add(0.3)).add(topper.end.mul(0.7))));
+      rough.assign(mix(float(0.28), float(0.18), topper.panel));
+      // backlit green light: glowing by day and brighter still at night
+      const glowCol = mix(color(0x19b653), topperCol, topper.panel);
+      emit.assign(glowCol.mul(nightHeadlamp.mul(0.9).add(0.75)).mul(one.add(topper.end.mul(0.25))));
     });
 
     return CarSurface(outCol, rough, metal, emit, reliefNormal(rayDerivatives, height, slope));
@@ -2786,6 +2742,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
 export {
   CAR_PARTS,
   BODY_SPECS,
+  carLayout,
+  taxiSignPlacement,
   carBodyHalfWidthAt,
   carTipZ,
   buildCarSidePatch,

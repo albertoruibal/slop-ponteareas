@@ -100,6 +100,7 @@ function createPedestrianRoutes({ walkable, onSidewalk }, blockAt) {
   // Stay in the sidewalk band even where angled building colliders are deliberately omitted from the road graph.
   function cornerClear(a, b, block, sidewalk = false) {
     if (!clear(a, b, block)) return false;
+    if (block.open) return true;
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z));
     for (let i = 0; i <= steps; i++) {
       const x = a.x + (b.x - a.x) * i / (steps || 1), z = a.z + (b.z - a.z) * i / (steps || 1);

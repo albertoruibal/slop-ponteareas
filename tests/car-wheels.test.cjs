@@ -138,9 +138,12 @@ const tslStub = {
   normalViewGeometry: wrap([0, 0, 1]),
   positionViewDirection: wrap([0, 0, 1]),
   uniform: (val) => wrap(val.isVector4 ? [val.x, val.y, val.z, val.w] : [val]),
-  texture: () => {
+  texture: (_tex, uv) => {
     plateTextureCreated++;
-    const node = wrap([0.9, 0.7, 0.1, 1]);
+    const node = new TNode(() => {
+      env.lastTextureUV = uv ? arr(uv).slice() : null;
+      return [0.9, 0.7, 0.1, 1];
+    });
     node.bias = () => node;
     return node;
   },
@@ -188,9 +191,9 @@ const cars = loadModule(readFileSync(join(__dirname, '../js/cars.js'), 'utf8'), 
   }
 });
 
-const { BODY_SPECS, CAR_PARTS, carStyleCode, createCarWheelMaterial, createLoftedCarMaterial } = cars;
+const { BODY_SPECS, CAR_PARTS, carStyleCode, taxiSignPlacement, createCarWheelMaterial, createLoftedCarMaterial } = cars;
 
-test('near instanced wheels match far proxy wheel shading across NYPD, blackout, and all spoke styles', () => {
+test('near instanced wheels match far proxy wheel shading across police, blackout, and all spoke styles', () => {
   const wheelMat = createCarWheelMaterial({ instanced: true });
   const proxyMat = createLoftedCarMaterial(BODY_SPECS.sedan);
   assert.equal(wheelMat.envMapIntensity, proxyMat.envMapIntensity);
@@ -201,7 +204,7 @@ test('near instanced wheels match far proxy wheel shading across NYPD, blackout,
     carStyleCode({ livery: 0, trim: 0, wheel: 2 }),
     carStyleCode({ livery: 0, trim: 0, wheel: 3 }),
     carStyleCode({ livery: 0, trim: 2, wheel: 0 }), // blackout trim
-    carStyleCode({ livery: 1, trim: 2, wheel: 3 })  // NYPD cruiser steelies + center hubcap
+    carStyleCode({ livery: 1, trim: 2, wheel: 3 })  // police cruiser steelies + center hubcap
   ];
   const samples = [
     { part: CAR_PARTS.ALLOY, y: 0.14, z: 0.06 }, // spoke & brake rotor zone
@@ -254,9 +257,9 @@ test('near instanced wheels match far proxy wheel shading across NYPD, blackout,
     for (let c = 0; c < 3; c++) assert.ok(Math.abs(instRim[c] - fixedRim[c]) < 1e-6);
   }
 
-  // Standard silver alloy (style 0), blackout dark alloy (style 4), and NYPD black steel wheel (style 5) must look distinct!
+  // Standard silver alloy (style 0), blackout dark alloy (style 4), and police black steel wheel (style 5) must look distinct!
   assert.ok(spokeColors[0][0] > spokeColors[4][0] + 0.3, 'silver alloy brighter than blackout alloy');
-  assert.ok(spokeColors[4][0] > spokeColors[5][0] + 0.1, 'blackout alloy brighter than NYPD black steel wheel');
+  assert.ok(spokeColors[4][0] > spokeColors[5][0] + 0.1, 'blackout alloy brighter than police black steel wheel');
 
   // Spoke patterns (wheel 0 vs 1 vs 2) produce distinct geometry inside the spoke band (at wAngle = 0, wheel 1 hits a turbine spoke while wheel 0 sits in its split groove)
   const patternSamples = [0, 1, 2].map((w) => {
@@ -265,4 +268,47 @@ test('near instanced wheels match far proxy wheel shading across NYPD, blackout,
   });
   assert.ok(Math.abs(patternSamples[0] - patternSamples[1]) > 0.2,
     `spoke styles 0 and 1 produce distinct spoke patterns: ${patternSamples}`);
+});
+
+test('the taxi roof light is a smaller green light set on the left (+x) side of the roof', () => {
+  const spec = BODY_SPECS.taxi;
+  const L = cars.carLayout(spec);
+  const { x, z, y } = taxiSignPlacement(spec);
+  const c = L.cabin(z);
+  // To the car's left (+x), inset from the roof rail and clear of the centreline
+  assert.ok(x > 0.2, `roof light is on the left side: x=${x}`);
+  assert.ok(x < c.railX, `roof light stays inboard of the rail: x=${x} < ${c.railX}`);
+  // Sits on the roof's crowned surface rather than floating at the centreline height
+  const roofAtX = L.cabinTop(c, x);
+  assert.ok(Math.abs(y - roofAtX) < 1e-9);
+  assert.ok(y < L.cabinTop(c, 0), 'lower on the crown away from the centreline');
+  // A compact light, much smaller than the old taxi toppers (0.48 m wide, 0.17 m tall)
+  assert.ok(x + 0.15 < c.railX && x - 0.15 > 0.1, 'box body fits on the left half of the roof');
+  // Sample the light's box: its side lens is lit green and its front TAXI face is green too
+  const topperMat = createLoftedCarMaterial(spec); // instanced, like the street taxis
+  const boxY = y + 0.03 + 0.055; // lift + half the box height
+  env.attrs = {
+    position: [x + 0.15, boxY, z],
+    normal: [1, 0, 0],
+    partId: [CAR_PARTS.SIGN],
+    paintColor: [0.95, 0.96, 0.97],
+    carState: [0, 0, 0, 0]
+  };
+  const lit = topperMat.emissiveNode.eval();
+  const colour = topperMat.colorNode.eval();
+  assert.ok(lit[1] > lit[0] && lit[1] > lit[2], `lit green: ${lit}`);
+  assert.ok(colour[1] > colour[0] && colour[1] > colour[2], `green lens: ${colour}`);
+  // The TAXI face is centred on the left-offset box: a fragment at its centre maps to the middle of the texture
+  env.attrs.position = [x, boxY, z + 0.06];
+  env.attrs.normal = [0, 0, 1];
+  env.lastTextureUV = null;
+  createLoftedCarMaterial(spec, 0xf4f6f8).colorNode.eval(); // (a fresh material: the player's taxi)
+  const centredUV = env.lastTextureUV.slice(0, 2);
+  assert.ok(Math.abs(centredUV[0] - 0.5) < 1e-6, `TAXI lettering centred on the shifted face: u=${centredUV[0]}`);
+  // ...while a fragment on the old centreline misses the shifted TAXI face (it clamps to the face's edge)
+  env.attrs.position = [0, boxY, z + 0.06];
+  env.lastTextureUV = null;
+  createLoftedCarMaterial(spec, 0xf5f6f8).colorNode.eval();
+  const oldCentreUV = env.lastTextureUV[0];
+  assert.ok(oldCentreUV < 0.2 || oldCentreUV > 0.8, `the old centreline sits at the face's edge: u=${oldCentreUV}`);
 });

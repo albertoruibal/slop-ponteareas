@@ -1,4 +1,4 @@
-import { CENTRAL_PARK_BOUNDS, getIslandBoundsAtZ, signalPhase, walkSignal } from './city-config.js';
+import { signalPhase, walkSignal, terrainHeightAt } from './city-config.js';
 
 const MOTOR_RANGE = 180; // Counted as traffic; the city ambience stands for what is beyond the voices' own range
 const VOICE_RANGE = 125;
@@ -18,14 +18,15 @@ function driveLoad(keys, speed, cyclist) {
 
 function helicopterVerticalSpeed(entity) {
   const speed = Number.isFinite(entity.verticalSpeed) ? entity.verticalSpeed : 0;
+  const ground = terrainHeightAt(entity.position.x, entity.position.z);
   // The controller clamps altitude without clearing its stored vertical velocity.
-  return (entity.position.y <= 0.25 && speed < 0) || (entity.position.y >= 380 && speed > 0) ? 0 : speed;
+  return (entity.position.y <= ground + 0.25 && speed < 0) || (entity.position.y >= ground + 380 && speed > 0) ? 0 : speed;
 }
 
 function helicopterLoad(entity, keys, verticalSpeed) {
   const forward = unit(+keys.forward) || -unit(+keys.backward);
   const collective = unit(+keys.up) || -unit(+keys.down);
-  const grounded = entity.position.y <= 0.35 && verticalSpeed <= 0.03;
+  const grounded = entity.position.y <= terrainHeightAt(entity.position.x, entity.position.z) + 0.35 && verticalSpeed <= 0.03;
   return unit((grounded ? 0.12 : 0.45)
     + 0.28 * Math.max(collective, 0) - 0.16 * Math.max(-collective, 0)
     + 0.15 * unit(verticalSpeed / 16) - 0.08 * unit(-verticalSpeed / 16)
@@ -163,7 +164,8 @@ class CityAudioSources {
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
       if (!v.edge) continue;
-      const d2 = this.distanceSq(v.x, 0.7, v.z);
+      const y = (v.y ?? terrainHeightAt(v.x, v.z)) + 0.7;
+      const d2 = this.distanceSq(v.x, y, v.z);
       const range = v.isPolice ? SIREN_RANGE : MOTOR_RANGE;
       if (!Number.isFinite(d2) || d2 > range * range) continue;
       if (d2 <= MOTOR_RANGE * MOTOR_RANGE) {
@@ -171,7 +173,7 @@ class CityAudioSources {
       }
       const green = !v.edge.to.signal || signalPhase(elapsed, v.edge.axisIndex === 0) === 'green';
       const blocked = v.wait > 2 && v.speed < 0.5 && v.gap < 8 && v.leaderSpeed < 0.5 && green && !v.conn && !v.yielding;
-      const item = this.motor(v, v.bus ? 'bus' : v.engine, v.x, 0.7, v.z,
+      const item = this.motor(v, v.bus ? 'bus' : v.engine, v.x, y, v.z,
         v.speed, roadLoad(v.speed, v.acc, v.driver.a), v.yaw + v.yawOffset, !!v.isPolice, false, seedAt(seedOffset + i), blocked);
       // (a driver dodging the player, see traffic.js react)
       if (item) {
@@ -203,7 +205,7 @@ class CityAudioSources {
 
     for (let i = 0; i < this.players.length; i++) {
       const entity = this.players[i];
-      if (entity.mesh.visible === false || entity.position.y < -0.05) continue;
+      if (entity.mesh.visible === false || entity.position.y < terrainHeightAt(entity.position.x, entity.position.z) - 0.05) continue;
       const { x, y, z } = entity.position;
       const player = entity === active;
       if (entity.type === 'person') {
@@ -229,7 +231,7 @@ class CityAudioSources {
     this.streetVehicles(this.buses, elapsed, 1000);
     for (let i = 0; i < this.highwayCars.length; i++) {
       const car = this.highwayCars[i];
-      // Lane ends sink into the road and the Battery tunnel is underground; neither should sound above ground.
+      // Lane ends sink into the road and dip underground; neither should sound above ground.
       if (!car.placed || car.y < -0.05) continue;
       const d2 = this.distanceSq(car.x, car.y + 0.7, car.z);
       if (!Number.isFinite(d2) || d2 > MOTOR_RANGE * MOTOR_RANGE) continue;
@@ -243,7 +245,7 @@ class CityAudioSources {
       const ped = this.peds[i];
       if (!ped.placed) continue;
       const t = (ped.x - ped.ax) * ped.ux + (ped.z - ped.az) * ped.uz;
-      const y = ped.node && t > 2 && t < ped.len - 2 ? 0.012 : 0.22;
+      const y = terrainHeightAt(ped.x, ped.z) + (ped.node && t > 2 && t < ped.len - 2 ? 0.012 : 0.22);
       this.person(ped, ped.x, y, ped.z, ped.v, true, ped.rig);
     }
     for (let i = 0; i < this.signalSites.length; i++) {

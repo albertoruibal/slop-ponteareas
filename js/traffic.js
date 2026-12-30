@@ -3,7 +3,7 @@ import { buildRoadNetwork } from './road-network.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
-import { signalPhase, walkSignal } from './city-config.js';
+import { signalPhase, walkSignal, terrainHeightAt, terrainTiltAt } from './city-config.js';
 import { cityUniforms, createContactShadowMaterial, createCarFlareMaterial } from './tsl-materials.js';
 import {
   HEADLIGHTS,
@@ -40,8 +40,8 @@ import {
 // Cars and buses follow the road graph, obey signals, yield at crossings and react to collisions.
 // Vehicles replenish around the player; pedestrian-system.js manages the nearby walking population.
 
-const NUM_CARS = 200;
-const NUM_BUSES = 12;
+const NUM_CARS = 80;
+const NUM_BUSES = 4;
 
 // Intelligent Driver Model: max acceleration, comfortable braking, braking accepted to stop at a line, time headway, standstill gap; the sideways
 // acceleration drivers accept in bends, which sets how fast they take each turn or lane shift; and how hard they brake
@@ -104,7 +104,7 @@ const NEAR_RADIUS = 350;
 const VEHICLE_SPAWN_DISTANCE = 250;
 
 // 8-row LED destination sign atlas (route badge + destination) aligned with the 4-slot bus livery cycle
-// (slots 0/2 = Current MTA Blue/Gold, slot 1 = Select Bus Service, slot 3 = Classic White/Blue)
+// (slots 0/2 = Current Blue/Gold, slot 1 = Select Bus Service, slot 3 = Classic White/Blue)
 function createBusDestinationTexture() {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -113,14 +113,14 @@ function createBusDestinationTexture() {
   ctx.fillStyle = '#090b10';
   ctx.fillRect(0, 0, 512, 512);
   const routes = [
-    ['M101', '3 AV / HARLEM', '#0058b8', '#ff9d1c'],
-    ['M15', '+SELECT BUS / SOUTH FERRY', '#009ad6', '#46d8ff'],
-    ['M42', '42 ST PIER / UN', '#0058b8', '#ff9d1c'],
-    ['M1', '5 AV / HARLEM', '#0058b8', '#ff9d1c'],
-    ['M7', 'COLUMBUS AV / 14 ST', '#0058b8', '#ff9d1c'],
-    ['M60', '+SBS / LAGUARDIA', '#009ad6', '#46d8ff'],
-    ['M4', 'MADISON AV / CLOISTERS', '#0058b8', '#ff9d1c'],
-    ['M104', 'BROADWAY / TIMES SQ', '#0058b8', '#ff9d1c']
+    ['L1', 'PONTEAREAS / CASCO URBANO', '#0058b8', '#ff9d1c'],
+    ['L2', 'PONTEAREAS / MERCA TEA', '#009ad6', '#46d8ff'],
+    ['L3', 'RÍO TEA / A PONTE DOS REMEDIOS', '#0058b8', '#ff9d1c'],
+    ['L4', 'PONTEAREAS / PAZO DOS SARMIENTO', '#0058b8', '#ff9d1c'],
+    ['L5', 'PONTEAREAS / IGREXA DE SAN MIGUEL', '#0058b8', '#ff9d1c'],
+    ['L6', 'PONTEAREAS / AUDITORIO', '#009ad6', '#46d8ff'],
+    ['L7', 'PONTEAREAS / BIBLIOTECA', '#0058b8', '#ff9d1c'],
+    ['L8', 'PONTEAREAS / PRAZA MAIOR', '#0058b8', '#ff9d1c']
   ];
   routes.forEach(([route, dest, badgeBg, textCol], idx) => {
     const y0 = idx * 64;
@@ -214,7 +214,7 @@ function knockPlayer(pe, a, hit) {
 
 function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   const group = new THREE.Group();
-  group.name = 'ManhattanTrafficAndPedestrians';
+  group.name = 'PonteareasTrafficAndPedestrians';
   let collisionListener = null;
   const collisionEvent = { a: null, b: null, kind: 'vehicle', x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, speed: 0 };
 
@@ -233,6 +233,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   }
 
   const dummy = new THREE.Object3D();
+  const bodyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const bodyQuat = new THREE.Quaternion();
+  const localEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const localQuat = new THREE.Quaternion();
+  const wheelQuat = new THREE.Quaternion();
+  const wheelPos = new THREE.Vector3();
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   const unitPlane = new THREE.PlaneGeometry(1, 1);
   unitPlane.rotateX(-Math.PI * 0.5);
@@ -271,7 +277,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   };
 
   // =========================================================================
-  // 1. 3D LOFTED NYC YELLOW TAXIS, SEDANS, SUVS & NYPD CRUISERS (200 VEHICLES)
+  // 1. 3D LOFTED WHITE GALICIAN TAXIS, SEDANS, SUVS & POLICE CRUISERS (80 VEHICLES)
   // =========================================================================
   function createVehicle(bus, half, halfWidth, axle, driver, v0) {
     const pace = Math.random();
@@ -297,10 +303,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   carWheelRightGeo.setAttribute('wheelStyle', carWheelStyles);
   const carWheelMat = createCarWheelMaterial({ instanced: true });
 
-  const taxiYellow = new THREE.Color(0xffbe14);
-  const boroGreen = new THREE.Color(0x5cae3e);
+  const taxiWhite = new THREE.Color(0xf4f6f8);
   const policeWhite = new THREE.Color(0xf6f9fc);
-  // NYC street fleet palettes: white/black/grey/silver dominate with TLC black cars, blue/red/green accents,
+  // Street fleet palettes: white/black/grey/silver dominate with TLC black cars, blue/red/green accents,
   // metallic vs solid clearcoat, chrome/blackout trim & multi-spoke wheel styles encoded in carState.w.
   const fleetStyles = {
     sedan: [
@@ -369,8 +374,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       { col: new THREE.Color(0x9b1c1f), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }  // Flame Red
     ]
   };
-  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. NYPD cruisers are sedans
-  // or Interceptor SUVs, green Boro cabs sedans or SUVs.
+  // Of every 20 cars: 4 white Galician cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. Police cruisers are sedans
+  // or Interceptor SUVs.
   const FLEET_MIX = ['taxi', 'sedan', 'van', 'sedan', 'suv', 'taxi', 'suv', 'minivan', 'suv', 'pickup',
     'taxi', 'sedan', 'suv', 'van', 'suv', 'taxi', 'minivan', 'sedan', 'suv', 'sedan'];
 
@@ -380,23 +385,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 
   for (let i = 0; i < NUM_CARS; i++) {
     const isPolice = (i % 50) === 6 || (i % 100) === 56;
-    const isBoroTaxi = !isPolice && (i % 25) === 3;
     let bodyType = FLEET_MIX[i % FLEET_MIX.length];
     if (isPolice) bodyType = (i % 100) === 56 ? 'suv' : 'sedan';
-    else if (isBoroTaxi) bodyType = i % 2 === 0 ? 'suv' : 'sedan';
 
     let col;
     let style;
     if (bodyType === 'taxi') {
-      col = taxiYellow;
+      col = taxiWhite;
       style = carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: i % 2 });
     } else if (isPolice) {
       col = policeWhite;
       style = carStyleCode({ livery: 1, metallic: 0, trim: 2, wheel: 3 });
       policeCounts[bodyType]++;
-    } else if (isBoroTaxi) {
-      col = boroGreen;
-      style = carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 });
     } else {
       const palette = fleetStyles[bodyType];
       ({ col, style } = palette[counts[bodyType] % palette.length]);
@@ -417,7 +417,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // CAR_PROXY_DISTANCE, the ~500-triangle stand-in, plus the contact shadow's footprint (width, length, centre z).
   // Instance slots are handed out every frame to the cars the camera can see (or whose shadow it may see), see
   // renderCar(). Per-instance paint & lamp / livery state the car material reads: brake lights, left (+x) & right (-x)
-  // turn signals, livery (1 = NYPD).
+  // turn signals, livery (1 = police).
   const bodies = {};
   for (const kind of Object.keys(CAR_KINDS)) {
     const spec = BODY_SPECS[kind];
@@ -472,7 +472,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     }
   }
 
-  // NYPD roof light bars per police-capable body kind (sedan & Interceptor SUV have different roof heights)
+  // Police roof light bars per police-capable body kind (sedan & Interceptor SUV have different roof heights)
   const lightbarMat = createLightbarMaterial();
   const policeLightbars = {
     sedan: new THREE.InstancedMesh(buildLightbarGeometry(BODY_SPECS.sedan), lightbarMat, Math.max(1, policeCounts.sedan)),
@@ -591,7 +591,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       if (!v.edge || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
       const m = take();
       const heading = v.yaw + v.yawOffset;
-      m.x = v.x; m.z = v.z; m.y = 0;
+      m.x = v.x; m.z = v.z; m.y = v.y ?? terrainHeightAt(v.x, v.z);
       m.heading = heading;
       m.vx = Math.sin(heading) * v.speed + v.vx;
       m.vz = Math.cos(heading) * v.speed + v.vz;
@@ -802,19 +802,22 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProjection);
   }
-  // Could the camera see a sphere of radius r around ground point (x, z)? Side planes only: the near and far
-  // planes depend on depth conventions, and the side planes alone already rule out everything behind the camera.
-  function visible(x, z, r) {
+  // Could the camera see a sphere of radius r around a point ~1 m above the ground at (x, z)? Side planes only: the
+  // near and far planes depend on depth conventions, and the side planes alone already rule out everything behind the
+  // camera. The ground follows the terrain, so use its elevation instead of assuming y = 0.
+  function visible(x, z, r, groundY = terrainHeightAt(x, z)) {
     if (!hasView) return false;
+    const y = groundY + 1;
     for (let k = 0; k < 4; k++) {
       const { normal, constant } = frustum.planes[k];
-      if (normal.x * x + normal.y + normal.z * z + constant < -r) return false;
+      if (normal.x * x + normal.y * y + normal.z * z + constant < -r) return false;
     }
     return true;
   }
 
   function nearView(x, z, radius, distance) {
-    return hasView && Math.hypot(x - camX, camY, z - camZ) < distance && visible(x, z, radius);
+    const dy = camY - terrainHeightAt(x, z) - 1;
+    return hasView && Math.hypot(x - camX, dy, z - camZ) < distance && visible(x, z, radius);
   }
 
   // Edges and signalized intersections around the focus, to place vehicles and pedestrians on
@@ -1892,6 +1895,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     v.tz = at.dz;
     v.x = at.x - at.dz * v.dl;
     v.z = at.z + at.dx * v.dl;
+    v.y = terrainHeightAt(v.x, v.z);
     const nose = Math.atan2(at.dx, at.dz) - v.yaw;
     v.nose = nose - Math.round(nose / (Math.PI * 2)) * Math.PI * 2;
   }
@@ -2017,8 +2021,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 
   // The sound and sparks of a contact, `speed` hard, `y` up
   function crunch(a, b, y, speed, hit = vehicleHit) {
-    reportCollision(a, b, hit.x, y, hit.z, hit.nx, hit.nz, speed);
-    if (speed > 2.2) spawnCollisionSparks(hit.x, y, hit.z, hit.nx, hit.nz, speed);
+    const absY = terrainHeightAt(hit.x, hit.z) + y;
+    reportCollision(a, b, hit.x, absY, hit.z, hit.nx, hit.nz, speed);
+    if (speed > 2.2) spawnCollisionSparks(hit.x, absY, hit.z, hit.nx, hit.nz, speed);
   }
 
   // The player (its car, bike or self) against traffic vehicle v: kept apart (the player taking the share v can't, held
@@ -2182,19 +2187,28 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 
   // 3D spinning alloy wheels & tires (left & right, front & rear), exact 1:1 ground rolling, steering front wheels.
   // The wheel geometry is modelled at baseRadius (the sedan's 0.35 m car wheel), scaled to the vehicle's radius
-  function placeWheels(v, i, rotY, roll, radius, halfTrack, halfBase, leftInst, rightInst, baseRadius = 0.35) {
-    const sinY = Math.sin(rotY);
-    const cosY = Math.cos(rotY);
+  function placeWheels(v, i, rotY, radius, halfTrack, halfBase, leftInst, rightInst,
+    baseRadius = 0.35, pitch = 0, roll = 0, baseY = null) {
+    const y0 = baseY ?? v.y ?? terrainHeightAt(v.x, v.z);
+    bodyEuler.set(pitch, rotY, roll, 'YXZ');
+    bodyQuat.setFromEuler(bodyEuler);
     const scale = radius / baseRadius;
     dummy.scale.set(scale, scale, scale);
     for (let w = 0; w < 2; w++) {
       const wz = w === 0 ? halfBase : -halfBase;
-      dummy.rotation.set(v.wheelSpin + w * 0.55, rotY + (w === 0 ? v.steer : 0), roll, 'YXZ');
-      dummy.position.set(v.x - halfTrack * cosY + wz * sinY, radius, v.z + halfTrack * sinY + wz * cosY);
+      localEuler.set(v.wheelSpin + w * 0.55, w === 0 ? (v.steer || 0) : 0, 0, 'YXZ');
+      localQuat.setFromEuler(localEuler);
+      wheelQuat.copy(bodyQuat).multiply(localQuat);
+
+      wheelPos.set(-halfTrack, radius, wz).applyQuaternion(bodyQuat);
+      dummy.position.set(v.x + wheelPos.x, y0 + wheelPos.y, v.z + wheelPos.z);
+      dummy.quaternion.copy(wheelQuat);
       dummy.updateMatrix();
       leftInst.setMatrixAt(i * 2 + w, dummy.matrix);
 
-      dummy.position.set(v.x + halfTrack * cosY + wz * sinY, radius, v.z - halfTrack * sinY + wz * cosY);
+      wheelPos.set(halfTrack, radius, wz).applyQuaternion(bodyQuat);
+      dummy.position.set(v.x + wheelPos.x, y0 + wheelPos.y, v.z + wheelPos.z);
+      dummy.quaternion.copy(wheelQuat);
       dummy.updateMatrix();
       rightInst.setMatrixAt(i * 2 + w, dummy.matrix);
     }
@@ -2232,14 +2246,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const cosY = Math.cos(rotY);
     const spec = BODY_SPECS[c.bodyType];
     spinWheels(c, sinY, cosY, spec.wheelRadius);
-    if (hasView && !visible(c.x, c.z, 18)) return;
+    const cY = c.y ?? terrainHeightAt(c.x, c.z);
+    if (hasView && !visible(c.x, c.z, 18, cY)) return;
 
     const near = Math.hypot(c.x - focusX, c.z - focusZ) < CAR_PROXY_DISTANCE;
     const bodyInst = near ? bodies[c.bodyType].near : bodies[c.bodyType].far;
     const slot = bodyInst.count++;
 
-    dummy.position.set(c.x, 0.0, c.z);
-    dummy.rotation.set(c.pitch, rotY, c.roll, 'YXZ');
+    const tilt = terrainTiltAt(c.x, c.z, rotY, spec.wheelZ, spec.wheelX);
+    const pitch = c.pitch + tilt.pitch;
+    const roll = c.roll + tilt.roll;
+    dummy.position.set(c.x, cY, c.z);
+    dummy.rotation.set(pitch, rotY, roll, 'YXZ');
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     bodyInst.setMatrixAt(slot, dummy.matrix);
@@ -2251,11 +2269,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const L = lampState(c);
     carAttributes.write(bodyInst, slot, c.paint, L[0], L[1], L[2], c.style);
 
-    // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
+    // Soft Under-Car Contact Shadow (AO) hugs the asphalt slope, sized to the body kind
     const visIdx = visibleCars++;
     const [shadowW, shadowL, shadowZ] = bodies[c.bodyType].shadow;
-    dummy.rotation.set(0, rotY, 0, 'YXZ');
-    dummy.position.set(c.x + sinY * shadowZ, 0.018, c.z + cosY * shadowZ);
+    const shadowX = c.x + sinY * shadowZ, shadowZWorld = c.z + cosY * shadowZ;
+    const shadowTilt = terrainTiltAt(shadowX, shadowZWorld, rotY, spec.wheelZ, spec.wheelX);
+    dummy.rotation.set(shadowTilt.pitch, rotY, shadowTilt.roll, 'YXZ');
+    dummy.position.set(shadowX, terrainHeightAt(shadowX, shadowZWorld) + 0.018, shadowZWorld);
     dummy.scale.set(shadowW, 1.0, shadowL);
     dummy.updateMatrix();
     carShadowInst.setMatrixAt(visIdx, dummy.matrix);
@@ -2269,7 +2289,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         ws[wi] = ws[wi + 1] = wheelStyle;
         dirtyWheelStyles = true;
       }
-      placeWheels(c, wheelCars++, rotY, c.roll, spec.wheelRadius, spec.wheelX, spec.wheelZ, carWheelLeftInst, carWheelRightInst);
+      placeWheels(c, wheelCars++, rotY, spec.wheelRadius, spec.wheelX, spec.wheelZ, carWheelLeftInst, carWheelRightInst,
+        0.35, pitch, roll, cY);
     }
   }
 
@@ -2278,18 +2299,22 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const sinY = Math.sin(rotY);
     const cosY = Math.cos(rotY);
     spinWheels(b, sinY, cosY, BUS_SPEC.wheelRadius);
-    if (hasView && !visible(b.x, b.z, 22)) return;
+    const bY = b.y ?? terrainHeightAt(b.x, b.z);
+    if (hasView && !visible(b.x, b.z, 22, bY)) return;
 
     const i = visibleBuses++;
-    dummy.position.set(b.x, 0.018, b.z);
-    dummy.rotation.set(0, rotY, 0, 'YXZ');
+    const tilt = terrainTiltAt(b.x, b.z, rotY, BUS_SPEC.wheelZ, BUS_SPEC.wheelX);
+    const pitch = b.pitch + tilt.pitch;
+    const roll = b.roll + tilt.roll;
+    dummy.position.set(b.x, bY + 0.018, b.z);
+    dummy.rotation.set(tilt.pitch, rotY, tilt.roll, 'YXZ');
     dummy.scale.set(2.92, 1.0, 12.4);
     dummy.updateMatrix();
     busShadowInst.setMatrixAt(i, dummy.matrix);
 
     // Lofted Bus Body is defined in ground-relative Y (0.35m skirt to 3.23m roof fairing crown)
-    dummy.position.set(b.x, 0.0, b.z);
-    dummy.rotation.set(b.pitch, rotY, b.roll, 'YXZ');
+    dummy.position.set(b.x, bY, b.z);
+    dummy.rotation.set(pitch, rotY, roll, 'YXZ');
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     busBodyInst.setMatrixAt(i, dummy.matrix);
@@ -2298,7 +2323,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     busStates.array[i * 4 + 3] = (b.variant ?? i) + 1;
     considerLit(b, sinY, cosY);
 
-    placeWheels(b, i, rotY, 0, BUS_SPEC.wheelRadius, BUS_SPEC.wheelX, BUS_SPEC.wheelZ, busWheelLeftInst, busWheelRightInst, BUS_SPEC.wheelRadius);
+    placeWheels(b, i, rotY, BUS_SPEC.wheelRadius, BUS_SPEC.wheelX, BUS_SPEC.wheelZ, busWheelLeftInst, busWheelRightInst,
+      BUS_SPEC.wheelRadius, pitch, roll, bY);
   }
 
   function smoothDistFade(d, start, end) {
@@ -2336,9 +2362,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         }
 
         const baseInt = (v.bus ? HEADLIGHTS.busIntensity : HEADLIGHTS.intensity) * beamScale * fade;
-        // Match the body instance, including suspension and impact rotation.
-        dummy.position.set(v.x, 0, v.z);
-        dummy.rotation.set(v.pitch, v.yaw + v.yawOffset, v.roll, 'YXZ');
+        // Match the body instance, including terrain slope, suspension and impact rotation.
+        const rotY = v.yaw + v.yawOffset;
+        const tilt = terrainTiltAt(v.x, v.z, rotY, spec.wheelZ, spec.wheelX);
+        dummy.position.set(v.x, v.y ?? terrainHeightAt(v.x, v.z), v.z);
+        dummy.rotation.set(v.pitch + tilt.pitch, rotY, v.roll + tilt.roll, 'YXZ');
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         for (let side = -1; side <= 1; side += 2) {
@@ -2351,7 +2379,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     }
     parkHeadlights(headlightPool, spotUsed);
 
-    // 1. NYPD emergency roof lightbar flashes (smoothly pulsing red/blue 360° PointLights on nearby patrol cruisers)
+    // 1. Police emergency roof lightbar flashes (smoothly pulsing red/blue 360° PointLights on nearby patrol cruisers)
     let policeLightsUsed = 0;
     for (let i = 0; i < litVehicleCount && policeLightsUsed < POLICE_LIGHT_POOL_SIZE; i++) {
       const v = litVehicles[i];
@@ -2364,7 +2392,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       const side = redPhase ? -0.36 : 0.36;
       const pt = policeLightPool[policeLightsUsed++];
       pt.color.setHex(redPhase ? 0xff1828 : 0x1868ff);
-      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY, v.bodyType === 'suv' ? 2.05 : 1.85, v.z - side * v._sinY - 0.25 * v._cosY);
+      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY,
+        (v.y ?? terrainHeightAt(v.x, v.z)) + (v.bodyType === 'suv' ? 2.05 : 1.85),
+        v.z - side * v._sinY - 0.25 * v._cosY);
       pt.distance = 12.0;
       pt.intensity = 42.0 * tailScale * fade * pulse;
     }
@@ -2385,8 +2415,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
         sp.z += sp.vz * dt;
-        if (sp.y < 0.03) {
-          sp.y = 0.03;
+        const groundY = terrainHeightAt(sp.x, sp.z) + 0.03;
+        if (sp.y < groundY) {
+          sp.y = groundY;
           sp.vy = Math.abs(sp.vy) * 0.45;
           sp.vx *= 0.78;
           sp.vz *= 0.78;
@@ -2431,7 +2462,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     refreshNear();
     updateView(camera);
 
-    player.active = Boolean(playerEntity && activeMode !== 'helicopter' && playerEntity.position.y < 2.6);
+    player.active = Boolean(playerEntity && activeMode !== 'helicopter' &&
+      playerEntity.position.y < terrainHeightAt(playerEntity.position.x, playerEntity.position.z) + 2.6);
     if (playerEntity) {
       const heading = playerEntity.heading || 0;
       const speed = playerEntity.speed || 0;
@@ -2567,9 +2599,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
 }
 
 // ============================================================================
-// AMBIENT SHORE-HIGHWAY TRAFFIC (West Side Highway, Henry Hudson Parkway, FDR Drive)
+// AMBIENT SHORE-HIGHWAY TRAFFIC (perimeter highway lanes)
 // ============================================================================
-// The shore highways city-grid.js lays along both rivers are not part of the road graph, so a lighter model fills
+// The shore highways city-grid.js lays along the perimeter are not part of the road graph, so a lighter model fills
 // them: cars follow each lane's centre line and keep their distance with the IDM. Nobody changes lanes, so the order
 // in a lane never changes and every car's leader is simply the next one (cyclically: cars dip below the deck at the
 // end of a lane as if into an underpass and come back up at its start; West St and the FDR's lanes are joined through
@@ -2590,8 +2622,8 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
   const KINDS = Object.keys(CAR_KINDS);
   const PALETTES = {
     taxi: [
-      { hex: 0xffbe14, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) },
-      { hex: 0xffbe14, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }
+      { hex: 0xf4f6f8, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) },
+      { hex: 0xf4f6f8, style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }
     ],
     sedan: [
       { hex: 0x12151a, style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) },
@@ -2603,8 +2635,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       { hex: 0x52575e, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) },
       { hex: 0x1c2026, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 3 }) },
       { hex: 0x1d3b6c, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0x6e1f24, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
-      { hex: 0x5cae3e, style: carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 }) }
+      { hex: 0x6e1f24, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }
     ],
     suv: [
       { hex: 0x101318, style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) },
@@ -2615,8 +2646,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       { hex: 0xbec6cf, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) },
       { hex: 0x28382e, style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) },
       { hex: 0x20385c, style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) },
-      { hex: 0x5b2a2a, style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) },
-      { hex: 0x5cae3e, style: carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 }) }
+      { hex: 0x5b2a2a, style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }
     ],
     minivan: [
       { hex: 0x111419, style: carStyleCode({ livery: 3, metallic: 1, trim: 1, wheel: 1 }) },
@@ -2659,8 +2689,8 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       const b = P[Math.min(P.length - 1, i + 1)];
       return Math.atan2(b.x - a.x, b.z - a.z);
     });
-    // Bounds of every run of HWY_BOX_RUN segments ([x0, x1, z0, z1] after one another): the shore lanes, joined
-    // through the Battery Park Underpass, span the whole island, so the player test visits just the runs nearby
+    // Bounds of every run of HWY_BOX_RUN segments ([x0, x1, z0, z1] after one another): the shore lanes
+    // span the whole map, so the player test visits just the runs nearby
     lane.box = [];
     for (let s = 0; s + 1 < P.length; s += HWY_BOX_RUN) {
       const run = P.slice(s, Math.min(P.length, s + HWY_BOX_RUN + 1));
@@ -2946,7 +2976,7 @@ function createHighwayTraffic(scene, lanes, crunch = () => {}) {
       if (d2 > HWY_FAR_CULL * HWY_FAR_CULL) continue;
       const lod = d2 < HWY_NEAR_LOD * HWY_NEAR_LOD ? 0 : 1;
       if (lod > 0 && dx * fwd.x + dz * fwd.z < -40) continue;
-      if (y < -3.6) continue; // in the Battery Park Underpass, out of sight behind the portals' screens
+      if (y < -3.6) continue; // below the deck, out of sight behind the portals' screens
       const slope = (b.y - a.y) / segLen + 2.4 * easeSlope(dip) * (c.u < toEnd ? 1 : -1);
       euler.set(-Math.atan(slope), yaw, 0);
       q.setFromEuler(euler);

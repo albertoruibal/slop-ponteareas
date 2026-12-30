@@ -346,7 +346,7 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     globals: { window: noopTarget, document: { ...noopTarget, hidden: false } },
     imports: {
       'three/webgpu': {},
-      './city-config.js': { streetZ: () => 0, isTypingInField: () => false },
+      './city-config.js': { streetZ: () => 0, isTypingInField: () => false, terrainHeightAt: () => 0, terrainTiltAt: () => ({ pitch: 0, roll: 0 }) },
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
@@ -391,11 +391,6 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     mesh: { visible: true },
     leanPivot: {},
     bikeFrame: {},
-    helmet: {
-      visible: true,
-      quaternion: { copy() {} },
-      position: { set() { return this; }, applyQuaternion() { return this; }, add() { return this; } }
-    },
     riderRig: { headQuaternion: {}, headPosition: {}, ride() { bikeRides++; } },
     riderCrowd: makeMockCrowd()
   };
@@ -408,11 +403,10 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
   assert.equal(bikeRides, 1, 'stationary parked cyclist solves ride IK only once');
   assert.equal(cyclist.riderCrowd.adds, 1);
 
-  // Move focus > 320m away (e.g. One WTC at z = 4000): warm-up finishes, then both stop updating & hide crowds
+  // Move focus > 320m away (e.g. z = 4000): warm-up finishes, then both stop updating & hide crowds
   for (let i = 0; i < 6; i++) controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
   assert.equal(person.mesh.visible, false);
   assert.equal(person.rig.placed, false);
-  assert.equal(cyclist.helmet.visible, false);
   assert.equal(cyclist.mesh.visible, true, 'cyclist root stays visible so its child SpotLight stays in scene lights');
 
   const endsBeforeIdle = person.crowd.ends + cyclist.riderCrowd.ends;
@@ -424,7 +418,6 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
   // Switching mode to cyclist immediately restores visibility & poses even when camera has not caught up yet
   controller.setMode('cyclist');
   controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
-  assert.equal(cyclist.helmet.visible, true);
   assert.equal(bikeRides, 2);
 
   // Returning within 320m restores the sidewalk pedestrian immediately
@@ -837,7 +830,7 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
     imports: {
       './random.js': random,
-      './city-config.js': { blockAt: () => null },
+      './city-config.js': { blockAt: () => null, terrainHeightAt: () => 0 },
       './pedestrian-routes.js': { createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: () => true }) },
       './pedestrians.js': pedestriansModule,
       './ragdoll.js': ragdollModule

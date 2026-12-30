@@ -1,4 +1,4 @@
-import { blockAt } from './city-config.js';
+import { blockAt, terrainHeightAt } from './city-config.js';
 import { createPedestrianRoutes } from './pedestrian-routes.js';
 import { PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
 import { Ragdoll, RAGDOLL_POINTS, moverLocal } from './ragdoll.js';
@@ -8,44 +8,32 @@ import { prand } from './random.js';
 // avoidance, and falls: anyone a vehicle hits goes limp (a ragdoll), lies a moment, gets up and walks back to its way.
 // Traffic supplies crossing permissions, view checks and the vehicles around (`movers`, see ragdoll.js); this system
 // owns the crowd and its animation.
-const NUM_PEDS = 480; // the pool: how many are out depends on how busy the area is, PED_BASE around an ordinary one
-const PED_BASE = 340;
+const NUM_PEDS = 160; // the pool: how many are out depends on how busy the area is, PED_BASE around an ordinary one
+const PED_BASE = 110;
 const PED_RADIUS = 320;
 const NEAR_RADIUS = 350;
 const PED_SPAWN_DISTANCE = 150;
 const PED_AVOID_INTERVAL = 0.12;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
-// How busy the sidewalks are around (x, z), relative to an ordinary midtown block (5th Ave is x = 0, 42nd St z = 0,
-// north is -z): the places crowds gather, as segments [x0, z0, x1, z1, reach (m), weight], over a level that falls
-// off uptown, towards the rivers and below the Midtown core. Spawning, people's destinations and how often they stop
-// all follow it, so a crowd builds up where it should and stays there.
+// How busy the sidewalks are around (x, z), relative to an ordinary town block (north is -z): the places crowds
+// gather, as segments [x0, z0, x1, z1, reach (m), weight], over a level that falls off away from the town centre.
+// Spawning, people's destinations and how often they stop all follow it, so a crowd builds up where it should and
+// stays there.
 const HOTSPOTS = [
-  [-532, 0, -630, -402, 140, 3.2], // Times Square & Duffy Square, 42nd to 47th St
-  [-357, 556, -288, 726, 150, 2.2], // Herald Square
-  [-760, 700, -700, 860, 140, 1.9], // Penn Station & Madison Square Garden
-  [311, -67, 311, -67, 200, 1.9], // Grand Central
-  [-310, 82, -83, 82, 140, 1.5], // Bryant Park & the Library
-  [0, -560, 0, -1180, 90, 1.8], // Fifth Avenue's shops, Rockefeller Center to the Plaza
-  [-300, -560, -130, -640, 140, 1.6], // Rockefeller Center
-  [-860, -1375, -860, -1375, 160, 1.4], // Columbus Circle
-  [-1135, 0, 470, 0, 45, 1.3], // 42nd St
-  [-860, 641, 155, 641, 45, 1.3], // 34th St
-  [180, 1990, 300, 2210, 170, 1.9], // Union Square
-  [29, 1566, 29, 1566, 170, 1.3], // Madison Square & the Flatiron
-  [-20, 2870, -20, 2870, 170, 1.4], // Washington Square
-  [345, 3300, 305, 3950, 90, 1.7], // Broadway through SoHo
-  [-100, 3550, 400, 3700, 220, 1.3], // SoHo
-  [-100, 4080, 1050, 4225, 60, 1.4], // Canal St
-  [650, 4250, 650, 4250, 220, 1.5], // Chinatown
-  [300, 5300, 300, 5300, 200, 1.3], // Fulton St & the Oculus
-  [-204, 5255, -204, 5255, 180, 1.3], // the World Trade Center
-  [265, 5753, 265, 5753, 220, 1.4], // Wall St
-  [-900, -6723, 470, -6723, 50, 1.5] // 125th St
+  [-85.8, -148.8, -85.8, -148.8, 140, 3.2], // Praza Maior
+  [18.25, 37.25, 18.25, 37.25, 140, 2.2], // Igrexa de San Miguel
+  [159.5, 85.25, 159.5, 85.25, 150, 1.9], // Concello de Ponteareas
+  [-150, 10, -100, -20, 150, 1.6], // Auditorio Reveriano Soutullo
+  [231, -135, 231, -135, 150, 1.5], // MercaTea
+  [-273, -53, -273, -53, 130, 1.4], // Biblioteca Municipal
+  [206, 359, 206, 359, 150, 1.4], // Pazo dos Sarmiento
+  [-495.9, -303.8, -495.9, -303.8, 130, 1.3], // A Ponte dos Remedios
+  [-100, -160, 180, 90, 90, 1.3] // Casco urbano
 ];
 function crowdDensity(x, z) {
-  let level = z < -5300 ? 0.7 : z < -1300 ? 0.75 : z > 750 ? 0.95 : 1.15; // Harlem, uptown, downtown, Midtown
-  if (x < -1250 || x > 900) level *= 0.85; // out towards the rivers
+  const r = Math.hypot(x, z);
+  let level = r > 1200 ? 0.7 : r > 600 ? 0.85 : 1.15; // quieter away from the town centre
   let boost = 0;
   for (const [x0, z0, x1, z1, reach, weight] of HOTSPOTS) {
     const sx = x1 - x0, sz = z1 - z0;
@@ -946,11 +934,12 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   // Walking surface around a pedestrian: sidewalks are 0.22 m above the road, and crosswalk tracks start and end
   // with 2 m of sidewalk (the rig steps down and up the curbs)
   const SIDEWALK_Y = 0.22;
-  const CROSSWALK_Y = 0.012;
+  const CROSSWALK_Y = 0.032; // road deck (city-grid.js, y = 0.02) plus the paint height (road-paint.js)
   function pedGround(p, x, z) {
-    if (!p.node) return SIDEWALK_Y;
+    const terrain = terrainHeightAt(x, z);
+    if (!p.node) return terrain + SIDEWALK_Y;
     const t = (x - p.ax) * p.ux + (z - p.az) * p.uz;
-    return t > 2 && t < p.len - 2 ? CROSSWALK_Y : SIDEWALK_Y;
+    return terrain + (t > 2 && t < p.len - 2 ? CROSSWALK_Y : SIDEWALK_Y);
   }
 
   // Visible people (and hidden ones within footstep/turn range) advance their gait; only those the camera may see
@@ -1063,7 +1052,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   // The world a ragdoll lands in (traffic.js passes the game's: the ground's height, and the buildings & street
   // furniture to bounce off), by default just the curb islands
   let world = {
-    ground: (x, z) => (blockAt(x, z) ? SIDEWALK_Y : 0),
+    ground: (x, z) => terrainHeightAt(x, z) + (blockAt(x, z) ? SIDEWALK_Y : 0.02),
     colliders: null,
     contact: () => false
   };
