@@ -122,6 +122,17 @@ test('extract keeps real buildings once, with courtyards, heights and decades, a
   assert.equal(trees.length, 2, 'two trees within 5 cm of each other share a grid point');
 });
 
+test('buildings that straddle the bbox edge stay in the survey', () => {
+  const frame = createFrame({ lat: LAT, lon: LON });
+  const edge = square(5000, 0, 30);
+  for (const p of edge) p.lon = LON + 0.0029 + (p.lon - LON - 5000 * m / Math.cos((LAT * Math.PI) / 180));
+  const { buildings, skipped } = extract({ elements: [
+    { type: 'way', id: 1, tags: { building: 'yes' }, geometry: edge }
+  ] }, { toWorld: frame.toWorld, bbox: BBOX });
+  assert.equal(buildings.length, 1, 'centroid beyond the edge, footprint still overlaps the bbox');
+  assert.deepEqual(skipped, { excluded: 0, outside: 0, invalid: 0 });
+});
+
 test('packed data decodes through the generated loaders exactly', async () => {
   const frame = createFrame({ lat: LAT, lon: LON });
   const { buildings, trees } = extract(OSM, { toWorld: frame.toWorld, bbox: BBOX });
@@ -149,7 +160,7 @@ test('packed data decodes through the generated loaders exactly', async () => {
 });
 
 test('the generated modules carry the same loaders as the Python generators', () => {
-  // The runtime treats both sources alike: everything below the header comments must match the NYC modules
+  // The runtime treats both sources alike: everything below the header comments must match the generated modules
   const body = (text) => text.split('\n').filter((l) => !l.startsWith('//')).join('\n');
   const repo = (f) => fs.readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
   assert.equal(body(buildingModule(1, 'building-geodata.bin.gz', 'x')), body(repo('building-geodata.js')));
@@ -159,7 +170,6 @@ test('the generated modules carry the same loaders as the Python generators', ()
 test('the command line validates its options and writes both modules from a saved response', async () => {
   assert.throws(() => parseArgs([]), /--bbox/);
   assert.throws(() => parseArgs(['--bbox', '1,2,0,3']), /south,west,north,east/);
-  assert.throws(() => parseArgs(['--bbox', '0,0,1,1', '--nyc-frame', '--bearing', '3']), /replaces/);
   assert.throws(() => parseArgs(['--bbox', '0,0,1,1', '--default-year', '20']), /default-year/);
   assert.equal(parseArgs(['--bbox', '0,0,1,1', '--skip-trees']).trees, false);
   assert.match(overpassQuery([1, 2, 3, 4]), /way\["building"\]\(1,2,3,4\);[\s\S]*node\["natural"="tree"\]\(1,2,3,4\);[\s\S]*out geom;/);
