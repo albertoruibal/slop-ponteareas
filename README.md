@@ -1,5 +1,7 @@
 # Slop Ponteareas
 
+[Try it live](https://albertoruibal.github.io/slop-ponteareas/)
+
 A Ponteareas (O Condado, Galicia) simulation built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore the town on foot, by car, by bicycle, or by helicopter through Cadastre building footprints, MFE25 woodland vegetation (piñeiros, eucaliptos, carballos, castiñeiros, bidueiros and ameneiros), OpenStreetMap water and streets.
 
 Engine © mrdoob, MIT licensed. Original repository: [mrdoob/slop-newyork](https://github.com/mrdoob/slop-newyork).
